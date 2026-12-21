@@ -1,0 +1,95 @@
+openapi: 3.1.0
+info:
+  title: DHANNO AI Master Brain API
+  version: 2.0.0
+  description: Shared REST + SSE contract for Ajay Sisodiya's existing DHANNO AI Android app.
+servers:
+  - url: http://localhost:8080/dhanno/v1
+paths:
+  /health:
+    get:
+      summary: System readiness & config status
+      responses:
+        "200":
+          description: Health report JSON
+  /chat:
+    post:
+      summary: Process Hindi/Hinglish/English message with emotion & verification
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string }
+                sessionId: { type: string }
+                language: { type: string, enum: [hi-IN, hi-Latn, en-IN] }
+                modelTier: { type: string }
+                includeMemory: { type: boolean }
+      responses:
+        "200":
+          description: Processed brain reply
+  /chat/stream:
+    post:
+      summary: Server-Sent Events streaming chat response
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: text/event-stream chunks ending with [DONE]
+  /memory/sync:
+    post:
+      summary: Multi-device versioned memory sync with conflict detection
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Sync acceptance count, conflicts, and server items
+  /agents/run:
+    post:
+      summary: Create and run multi-agent execution plan
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Plan summary and missing external resources
+  /tools/invoke:
+    post:
+      summary: Invoke registered tool with RBAC, safety lock & approval gate
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Tool output or approval request ID
+        "403":
+          description: Blocked by safety lock (e.g., live real-money trading)
+  /approvals/{id}/decision:
+    post:
+      summary: Owner approve or reject a consequential action
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated approval state
+  /audit-logs:
+    get:
+      summary: Retrieve recent redacted audit logs
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Audit log list
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

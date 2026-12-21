@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "CloudMemory": {
+      "title": "CloudMemory",
+      "description": "Synced non-private DHANNO AI memory record scoped to an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "type": { "type": "string", "enum": ["SHORT_TERM", "LONG_TERM", "EPISODIC", "SEMANTIC", "PREFERENCE", "PROJECT", "TASK", "SUMMARY"] },
+        "memoryKey": { "type": "string", "description": "Unique key identifying the memory entry." },
+        "content": { "type": "string", "description": "Memory content body." },
+        "importance": { "type": "integer", "description": "Importance score from 1 to 10." },
+        "privateEntry": { "type": "boolean", "description": "Must be false for cloud-synced records." },
+        "version": { "type": "integer", "description": "Monotonic version number for conflict resolution." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "type", "memoryKey", "content", "importance", "privateEntry", "version", "createdAt", "updatedAt"]
+    },
+    "CloudTradeEntry": {
+      "title": "CloudTradeEntry",
+      "description": "Synced PAPER trading journal entry (real-money trading is hard-locked).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "symbol": { "type": "string" },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "quantity": { "type": "integer" },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "targetPrice": { "type": "number" },
+        "mode": { "type": "string", "enum": ["PAPER"] },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED", "STOPPED_OUT", "TARGET_HIT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "symbol", "side", "quantity", "entryPrice", "stopLoss", "targetPrice", "mode", "status", "createdAt", "updatedAt"]
+    },
+    "CloudAuditLog": {
+      "title": "CloudAuditLog",
+      "description": "Append-only redacted security audit record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "action": { "type": "string" },
+        "resource": { "type": "string" },
+        "outcome": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "resource", "outcome", "createdAt"]
+    },
+    "CloudFutureFeature": {
+      "title": "CloudFutureFeature",
+      "description": "Versioned future feature plan / proposal persisted per user so expansion plans survive reinstalls and device switches.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "hindiName": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string", "enum": ["IMPLEMENTED", "PARTIALLY_IMPLEMENTED", "PLANNED", "UNAVAILABLE", "REQUIRES_API_KEY", "REQUIRES_EXTERNAL_SERVICE", "REQUIRES_NEW_APK_BUILD"] },
+        "requirements": { "type": "string" },
+        "dependencies": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "addLaterQueued": { "type": "boolean" },
+        "canAddNow": { "type": "boolean" },
+        "requiresNewApk": { "type": "boolean" },
+        "safetyLocked": { "type": "boolean" },
+        "proposedBy": { "type": "string", "enum": ["SYSTEM", "USER", "DHANNO"] },
+        "configEndpoint": { "type": "string" },
+        "configNotes": { "type": "string" },
+        "pluginId": { "type": "string" },
+        "priority": { "type": "integer" },
+        "configVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "hindiName", "description", "category", "status", "requirements", "dependencies", "enabled", "addLaterQueued", "canAddNow", "requiresNewApk", "safetyLocked", "proposedBy", "configEndpoint", "configNotes", "pluginId", "priority", "configVersion", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/CloudMemory" },
+      "description": "Per-user synced non-private memories."
+    },
+    "/users/{userId}/tradeJournal/{tradeId}": {
+      "schema": { "$ref": "#/entities/CloudTradeEntry" },
+      "description": "Per-user PAPER-only trade journal records."
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CloudAuditLog" },
+      "description": "Per-user append-only redacted security audit logs."
+    },
+    "/users/{userId}/futureFeatures/{featureId}": {
+      "schema": { "$ref": "#/entities/CloudFutureFeature" },
+      "description": "Per-user versioned Future Features & Expansion plans and proposals."
+    }
+  }
+}

@@ -1,0 +1,39 @@
+// Reference Firestore Security Rules for DHANNO AI
+// Activate and deploy ONLY after enabling Firebase in your project.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      match /memories/{memoryId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.key is string
+          && request.resource.data.content is string
+          && request.resource.data.version is int
+          && request.resource.data.isPrivate == false; // Private memories never leave device
+      }
+
+      match /tradeJournal/{tradeId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.mode == 'PAPER'; // Hard safety lock against live orders
+        allow delete: if isOwner(userId);
+      }
+
+      match /auditLogs/{logId} {
+        allow read, create: if isOwner(userId);
+        allow update, delete: if false; // Append-only audit integrity
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

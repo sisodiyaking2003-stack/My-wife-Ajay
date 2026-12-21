@@ -1,0 +1,6 @@
+{
+  "name": "DHANNO AI",
+  "description": "Hindi-first personal AI master brain with Firebase AI Logic, Firestore memory sync, multi-agent orchestrator, voice, research, trading, business, offline engine, backend API service, and Kotlin integration adapter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

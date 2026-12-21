@@ -1,0 +1,200 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — deny everything not explicitly allowed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMemoryType(t) {
+      return t in ['SHORT_TERM', 'LONG_TERM', 'EPISODIC', 'SEMANTIC', 'PREFERENCE', 'PROJECT', 'TASK', 'SUMMARY'];
+    }
+
+    function isValidCloudMemory(data, userId) {
+      return data.userId == userId
+        && isValidMemoryType(data.type)
+        && data.memoryKey is string && data.memoryKey.size() >= 1 && data.memoryKey.size() <= 120
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+        && data.importance is int && data.importance >= 1 && data.importance <= 10
+        && data.privateEntry is bool && data.privateEntry == false
+        && data.version is int && data.version >= 1
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudTrade(data, userId) {
+      return data.userId == userId
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 30
+        && data.side in ['BUY', 'SELL']
+        && data.quantity is int && data.quantity > 0 && data.quantity <= 1000000
+        && data.entryPrice is number && data.entryPrice > 0
+        && data.stopLoss is number && data.stopLoss >= 0
+        && data.targetPrice is number && data.targetPrice >= 0
+        && data.mode == 'PAPER'
+        && data.status in ['OPEN', 'CLOSED', 'STOPPED_OUT', 'TARGET_HIT']
+        && (!('exitPrice' in data) || data.exitPrice == null || data.exitPrice is number)
+        && (!('pnl' in data) || data.pnl is number)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudAudit(data, userId) {
+      return data.userId == userId
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
+        && data.resource is string && data.resource.size() >= 1 && data.resource.size() <= 200
+        && data.outcome is string && data.outcome.size() >= 1 && data.outcome.size() <= 100
+        && data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/memories/{memoryId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(memoryId);
+
+      allow create: if isOwner(userId)
+        && isValidId(memoryId)
+        && incoming().keys().hasAll(['userId', 'type', 'memoryKey', 'content', 'importance', 'privateEntry', 'version', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'type', 'memoryKey', 'content', 'importance', 'privateEntry', 'version', 'createdAt', 'updatedAt'])
+        && isValidCloudMemory(incoming(), userId);
+
+      allow update: if isOwner(userId)
+        && isValidId(memoryId)
+        && isValidCloudMemory(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'memoryKey', 'content', 'importance', 'version', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(memoryId);
+    }
+
+    match /users/{userId}/tradeJournal/{tradeId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(tradeId);
+
+      allow create: if isOwner(userId)
+        && isValidId(tradeId)
+        && incoming().keys().hasAll(['userId', 'symbol', 'side', 'quantity', 'entryPrice', 'stopLoss', 'targetPrice', 'mode', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'symbol', 'side', 'quantity', 'entryPrice', 'stopLoss', 'targetPrice', 'mode', 'status', 'exitPrice', 'pnl', 'createdAt', 'updatedAt'])
+        && isValidCloudTrade(incoming(), userId);
+
+      allow update: if isOwner(userId)
+        && isValidId(tradeId)
+        && isValidCloudTrade(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'OPEN'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'exitPrice', 'pnl', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(tradeId);
+    }
+
+    match /users/{userId}/auditLogs/{logId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(logId);
+
+      allow create: if isOwner(userId)
+        && isValidId(logId)
+        && incoming().keys().hasAll(['userId', 'action', 'resource', 'outcome', 'createdAt'])
+        && incoming().keys().hasOnly(['userId', 'action', 'resource', 'outcome', 'createdAt'])
+        && isValidCloudAudit(incoming(), userId);
+
+      // Append-only integrity: audits cannot be edited or deleted by clients
+      allow update, delete: if false;
+    }
+
+    function isValidFutureStatus(s) {
+      return s in [
+        'IMPLEMENTED',
+        'PARTIALLY_IMPLEMENTED',
+        'PLANNED',
+        'PENDING',
+        'UNAVAILABLE',
+        'REQUIRES_API_KEY',
+        'REQUIRES_PERMISSION',
+        'REQUIRES_EXTERNAL_SERVICE',
+        'REQUIRES_NEW_APK_BUILD'
+      ];
+    }
+
+    function isValidCloudFutureFeature(data, userId) {
+      return data.userId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.hindiName is string && data.hindiName.size() <= 120
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && isValidFutureStatus(data.status)
+        && data.requirements is string && data.requirements.size() <= 300
+        && data.dependencies is string && data.dependencies.size() <= 300
+        && data.enabled is bool
+        && data.addLaterQueued is bool
+        && data.canAddNow is bool
+        && data.requiresNewApk is bool
+        && data.safetyLocked is bool
+        && (!data.safetyLocked || data.enabled == false)
+        && data.proposedBy in ['SYSTEM', 'USER', 'DHANNO']
+        && data.configEndpoint is string && data.configEndpoint.size() <= 300
+        && data.configNotes is string && data.configNotes.size() <= 1000
+        && data.pluginId is string && data.pluginId.size() <= 120
+        && data.priority is int && data.priority >= 1 && data.priority <= 5
+        && data.configVersion is int && data.configVersion >= 1
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/futureFeatures/{featureId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(featureId);
+
+      allow create: if isOwner(userId)
+        && isValidId(featureId)
+        && incoming().keys().hasAll([
+          'userId', 'name', 'hindiName', 'description', 'category', 'status',
+          'requirements', 'dependencies', 'enabled', 'addLaterQueued', 'canAddNow',
+          'requiresNewApk', 'safetyLocked', 'proposedBy', 'configEndpoint',
+          'configNotes', 'pluginId', 'priority', 'configVersion', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'name', 'hindiName', 'description', 'category', 'status',
+          'requirements', 'dependencies', 'enabled', 'addLaterQueued', 'canAddNow',
+          'requiresNewApk', 'safetyLocked', 'proposedBy', 'configEndpoint',
+          'configNotes', 'pluginId', 'priority', 'configVersion', 'createdAt', 'updatedAt'
+        ])
+        && isValidCloudFutureFeature(incoming(), userId);
+
+      allow update: if isOwner(userId)
+        && isValidId(featureId)
+        && isValidCloudFutureFeature(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().proposedBy == existing().proposedBy
+        && incoming().safetyLocked == existing().safetyLocked
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'hindiName', 'description', 'category', 'status',
+          'requirements', 'dependencies', 'enabled', 'addLaterQueued', 'canAddNow',
+          'requiresNewApk', 'safetyLocked', 'configEndpoint', 'configNotes',
+          'pluginId', 'priority', 'configVersion', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(featureId);
+    }
+  }
+}
