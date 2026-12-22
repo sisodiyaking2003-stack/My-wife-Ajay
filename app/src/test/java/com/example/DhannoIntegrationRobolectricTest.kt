@@ -9,6 +9,7 @@ import com.example.dhanno.core.BrainResult
 import com.example.dhanno.core.MemoryType
 import com.example.dhanno.core.TaskStatus
 import com.example.dhanno.core.UserRole
+import com.example.dhanno.firebase.defaultWebClientIdOrNull
 import com.example.dhanno.memory.DhannoDatabase
 import com.example.dhanno.memory.MemoryEntity
 import com.example.dhanno.memory.PendingSyncEntity
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,6 +56,12 @@ class DhannoIntegrationRobolectricTest {
         assertFalse(data.isPlaceholder)
         assertTrue(data.replyText.contains("अजय सिसोदिया"))
         assertTrue(data.replyText.contains("धन कवर"))
+    }
+
+    @Test
+    fun `missing Firebase config leaves Google Sign In unavailable`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertNull(context.defaultWebClientIdOrNull())
     }
 
     @Test
