@@ -193,6 +193,9 @@ interface SyncQueueDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun enqueue(entity: PendingSyncEntity)
 
+    @Query("DELETE FROM pending_sync_queue WHERE entityType = 'MEMORY' AND entityId = :entityId")
+    suspend fun deleteMemoryOperations(entityId: String)
+
     @Query("UPDATE pending_sync_queue SET status = :status, retryCount = :retries WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, retries: Int)
 }
@@ -293,7 +296,7 @@ interface FutureFeatureDao {
         BusinessEntryEntity::class,
         FutureFeatureEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class DhannoDatabase : RoomDatabase() {
@@ -342,13 +345,30 @@ abstract class DhannoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("PRAGMA secure_delete = ON")
+                db.execSQL(
+                    """
+                    DELETE FROM pending_sync_queue
+                    WHERE entityType = 'MEMORY'
+                      AND (
+                        payloadJson LIKE '%"isPrivate":true%'
+                        OR payloadJson LIKE '%[PRIVATE_EXCLUDED_FROM_CLOUD]%'
+                      )
+                    """.trimIndent(),
+                )
+                db.execSQL("DELETE FROM memories WHERE isPrivate = 1")
+            }
+        }
+
         fun getInstance(context: Context): DhannoDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     DhannoDatabase::class.java,
                     "dhanno_master_brain.db",
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
     }
 }

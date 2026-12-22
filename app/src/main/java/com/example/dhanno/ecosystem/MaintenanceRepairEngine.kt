@@ -142,7 +142,7 @@ class MaintenanceRepairEngine(
      * Never deletes user memories or ledger entries.
      */
     suspend fun createPreRepairBackup(): String {
-        val memBackup = memoryEngine.exportBackupJson(includePrivate = false)
+        val memBackup = memoryEngine.exportBackupJson()
         val ecoBackup = persistence.exportEcosystemJson()
         val snapId = "bkp_${UUID.randomUUID().toString().take(8)}"
         val combined = "{\"snapshotId\":\"$snapId\",\"ecosystem\":$ecoBackup,\"memorySummaryBytes\":${memBackup.length}}"

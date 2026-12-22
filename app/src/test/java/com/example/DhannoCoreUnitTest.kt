@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.dhanno.ai.IntelligenceEngine
+import com.example.dhanno.ai.AiChatRequest
 import com.example.dhanno.ai.PlaceholderAiRepository
 import com.example.dhanno.api.ChatRequestDto
 import com.example.dhanno.api.ChatResponseDto
@@ -60,6 +61,13 @@ class DhannoCoreUnitTest {
         val (refined, issues) = intel.verifyAndRefine("Real money order placed on broker.", listOf("Check safety"))
         assertTrue(refined.contains("रियल-मनी ट्रेडिंग लॉक है"))
         assertTrue(issues.any { it.contains("Safety violation") })
+    }
+
+    @Test
+    fun `unconfigured AI provider returns an explicit failure instead of generated placeholder text`() = runTest {
+        val result = PlaceholderAiRepository().chat(AiChatRequest(prompt = "नमस्ते"))
+        assertTrue(result is BrainResult.Failure)
+        assertEquals(BrainErrorCode.UNCONFIGURED_SERVICE, (result as BrainResult.Failure).code)
     }
 
     @Test

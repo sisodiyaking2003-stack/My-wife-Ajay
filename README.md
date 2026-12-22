@@ -33,6 +33,7 @@
    ```bash
    ./gradlew :app:testDebugUnitTest :app:assembleDebug
    ```
+   GitHub Actions also installs the Android SDK, runs Android/backend checks, and uploads a Debug APK and clean source ZIP after a successful run.
 4. Test Firestore security rules (with emulator):
    ```bash
    firebase emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"
@@ -51,6 +52,7 @@
   firebase deploy --only firestore:rules
   ```
 - Without Google Sign-In / SHA-1, the app automatically operates safely in **Local Room Mode** with zero unauthorized Firestore queries.
+- Local-only mode reports cloud AI as unconfigured instead of returning generated sample answers.
 
 ---
 
@@ -58,6 +60,8 @@
 
 - **Client-side Gemini:** Uses **Firebase AI Logic** + **App Check** — **no `GEMINI_API_KEY` is required in the APK**.
 - **External / Backend-only APIs** (store inside `dhanno-brain-package/backend/.env` or AI Studio Secrets — never in Git):
+  - `API_AUTH_TOKEN` (required in production; at least 32 characters)
+  - `GEMINI_API_KEY` (server-side Gemini; optional `GEMINI_MODEL`, default `gemini-2.5-flash`)
   - `SEARCH_API_KEY` / `SEARCH_API_BASE_URL` (Live Web Search)
   - `MAPS_API_KEY` (Google Maps proxy)
   - `IMAGE_API_KEY` / Firebase Blaze (Runtime Image Generation)
@@ -68,8 +72,9 @@
 
 ## Backup, Restore & Migrations
 
-- **Room DB (`dhanno_master_brain.db`):** Uses explicit backward-compatible migrations (`MIGRATION_1_2` adds `future_features` without deleting v1 memories or trade logs).
+- **Room DB (`dhanno_master_brain.db`):** Uses explicit migrations through v3; the v2→v3 migration securely removes legacy private records and their pending upserts.
 - **Backup Export:** Open **Memory → Export JSON** or **Master Hub → Security & Repair → Export Backup**. Private memories (`isPrivate = true`) are always excluded from exports and cloud sync.
+- **Private session:** New private memories live only in process memory; use **End Private Session and Forget Private Memories** to clear them. The Room database is excluded from cloud and device-transfer backup rules.
 - **Cloud Sync:** Owner-scoped under `/users/{uid}/memories`, `/users/{uid}/tradeJournal`, `/users/{uid}/auditLogs` (append-only), and `/users/{uid}/futureFeatures`.
 
 ---
@@ -82,3 +87,4 @@
 - Raw API keys (`AIza...`, `sk-...`) are rejected by `FutureFeatureRegistry.configure()` and redacted by `SecurityEngine.redactSecrets()`.
 
 See [`SECURITY.md`](SECURITY.md) and [`GITHUB_RELEASE_GUIDE.md`](GITHUB_RELEASE_GUIDE.md) for full details.
+See [`dhanno-brain-package/docs/IMPLEMENTATION_STATUS.md`](dhanno-brain-package/docs/IMPLEMENTATION_STATUS.md) for verified integrations, limitations, and artifact status.

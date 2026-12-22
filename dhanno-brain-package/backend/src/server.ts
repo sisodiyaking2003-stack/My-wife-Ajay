@@ -1,10 +1,15 @@
 import express, { Request, Response, NextFunction } from "express";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import cors from "cors";
 import helmet from "helmet";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { config } from "./config.js";
+import { config, validateProductionConfig } from "./config.js";
+import { checkBearerToken } from "./security.js";
 import {
+  BackendConfigurationError,
+  GeminiApiError,
   InMemoryBrainStore,
   calculateRsi14,
   detectEmotion,
@@ -38,12 +43,15 @@ function rateLimiter(req: Request, res: Response, next: NextFunction): void {
 
 // Bearer auth middleware (enforced whenever API_AUTH_TOKEN is configured)
 function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  if (!config.apiAuthToken) {
-    next();
+  const tokenCheck = checkBearerToken(req.header("Authorization"), config.apiAuthToken);
+  if (tokenCheck === "not_configured") {
+    res.status(503).json({
+      error: "AUTH_NOT_CONFIGURED",
+      message: "Backend authentication is not configured.",
+    });
     return;
   }
-  const authHeader = req.header("Authorization") || "";
-  if (authHeader !== `Bearer ${config.apiAuthToken}`) {
+  if (tokenCheck !== "valid") {
     store.logAudit(req.ip || "unknown", "AUTH_CHECK", req.path, "UNAUTHORIZED");
     res.status(401).json({ error: "UNAUTHORIZED", message: "Valid bearer token required." });
     return;
@@ -93,6 +101,7 @@ app.post("/dhanno/v1/chat", requireAuth, async (req, res, next) => {
       emotion: mood.emotion,
       modelUsed: generated.modelUsed,
       isPlaceholder: generated.isPlaceholder,
+      usage: generated.usage,
       verificationNotes,
       latencyMs: generated.latencyMs,
     });
@@ -186,6 +195,8 @@ const toolSchema = z.object({
   ownerApproved: z.boolean().default(false),
 });
 
+const approvalDecisionSchema = z.object({ approve: z.boolean() }).strict();
+
 app.post("/dhanno/v1/tools/invoke", requireAuth, (req, res, next) => {
   try {
     const parsed = toolSchema.parse(req.body);
@@ -222,8 +233,12 @@ app.post("/dhanno/v1/tools/invoke", requireAuth, (req, res, next) => {
 });
 
 app.post("/dhanno/v1/approvals/:id/decision", requireAuth, (req, res) => {
-  const approve = Boolean(req.body?.approve);
-  const resolved = store.resolveApproval(String(req.params.id), approve);
+  const parsed = approvalDecisionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
+    return;
+  }
+  const resolved = store.resolveApproval(String(req.params.id), parsed.data.approve);
   if (!resolved) {
     res.status(404).json({ error: "NOT_FOUND", message: "Approval request not found." });
     return;
@@ -243,13 +258,20 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     res.status(400).json({ error: "INVALID_INPUT", details: err.flatten() });
     return;
   }
+  if (err instanceof BackendConfigurationError || err instanceof GeminiApiError) {
+    res.status(err.statusCode).json({ error: err.code, message: err.message });
+    return;
+  }
   const message = err instanceof Error ? err.message : "Internal server error";
   store.logAudit("system", "ERROR", "server", message);
   res.status(500).json({ error: "INTERNAL_ERROR", message: "An unexpected error occurred." });
 });
 
-app.listen(config.port, () => {
-  console.log(`DHANNO AI Master Brain v${config.version} listening on :${config.port}`);
-});
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  validateProductionConfig(config);
+  app.listen(config.port, () => {
+    console.log(`DHANNO AI Master Brain v${config.version} listening on :${config.port}`);
+  });
+}
 
 export { app };

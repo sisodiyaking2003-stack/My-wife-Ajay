@@ -17,6 +17,7 @@ export const config = {
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || "",
   firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || "",
   geminiApiKey: process.env.GEMINI_API_KEY || "",
+  geminiModel: process.env.GEMINI_MODEL || "gemini-2.5-flash",
   searchApiKey: process.env.SEARCH_API_KEY || "",
   // Safety lock: real-money trading stays disabled unless explicitly opted in AND broker creds provided.
   realMoneyTradingEnabled:
@@ -26,3 +27,15 @@ export const config = {
   version: "2.0.0",
   apiContractVersion: "v1",
 } as const;
+
+export function validateProductionConfig(environment: {
+  nodeEnv: string;
+  apiAuthToken: string;
+}): void {
+  if (
+    environment.nodeEnv === "production" &&
+    (environment.apiAuthToken.trim().length < 32 || environment.apiAuthToken !== environment.apiAuthToken.trim())
+  ) {
+    throw new Error("Production startup requires an API_AUTH_TOKEN of at least 32 characters.");
+  }
+}

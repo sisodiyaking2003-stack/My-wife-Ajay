@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,6 +23,7 @@ import java.util.UUID
  * Complete multi-tier memory engine:
  * - Short-term conversation buffer
  * - Long-term, episodic, semantic, preference, project, task, and summary stores (Room)
+ * - Private entries held only in process memory until the private session is cleared
  * - Conflict detection & resolution
  * - Correction, deletion, privacy controls, consent enforcement
  * - Relevance-ranked search
@@ -40,13 +42,17 @@ class MemoryEngine(
     private val _memoryEnabled = MutableStateFlow(true)
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
 
+    private val _privateSessionMemories = MutableStateFlow<Map<String, MemoryRecord>>(emptyMap())
+
     fun setMemoryEnabled(enabled: Boolean) {
         _memoryEnabled.value = enabled
     }
 
     private val forbiddenSecretRegex = Regex("(?i)\\b(otp|one[- ]time[- ]password|cvv|atm pin|upi pin|banking password|netbanking password|password\\s*[:=]|pin\\s*[:=])\\b")
 
-    val allMemories: Flow<List<MemoryRecord>> = memoryDao.observeAll().map { list -> list.map { it.toDomain() } }
+    val allMemories: Flow<List<MemoryRecord>> = combine(memoryDao.observeAll(), _privateSessionMemories) { stored, privateSession ->
+        (stored.map { it.toDomain() } + privateSession.values).sortedByDescending { it.updatedAtMs }
+    }
     val openConflicts: Flow<List<MemoryConflict>> = memoryDao.observeOpenConflicts().map { list ->
         list.map {
             MemoryConflict(
@@ -73,6 +79,11 @@ class MemoryEngine(
     fun clearShortTerm() {
         shortTermTurns.clear()
         _shortTermFlow.value = emptyList()
+        clearPrivateSession()
+    }
+
+    fun clearPrivateSession() {
+        _privateSessionMemories.value = emptyMap()
     }
 
     /**
@@ -131,13 +142,27 @@ class MemoryEngine(
             )
         }
 
-        val existing = memoryDao.findByKey(cleanKey)
-        if (existing != null && !existing.content.equals(cleanContent, ignoreCase = true) && !forceOverwrite) {
+        val storedExisting = memoryDao.findByKey(cleanKey)
+        val privateExisting = _privateSessionMemories.value[cleanKey]
+        val existing = if (isPrivate) privateExisting ?: storedExisting?.toDomain() else storedExisting?.toDomain()
+        if (privateExisting != null && !privateExisting.content.equals(cleanContent, ignoreCase = true) && !forceOverwrite) {
+            return BrainResult.Failure(
+                BrainErrorCode.CONFLICT,
+                "A different private value already exists for key '$cleanKey'. Confirm an overwrite to replace it.",
+            )
+        }
+        if (!isPrivate && storedExisting != null && !storedExisting.content.equals(cleanContent, ignoreCase = true) && !forceOverwrite) {
+            if (storedExisting.isPrivate) {
+                return BrainResult.Failure(
+                    BrainErrorCode.CONFLICT,
+                    "A different value already exists for key '$cleanKey'. Confirm an overwrite to replace it.",
+                )
+            }
             val conflict = ConflictEntity(
                 id = UUID.randomUUID().toString(),
                 memoryKey = cleanKey,
-                existingId = existing.id,
-                existingValue = existing.content,
+                existingId = storedExisting.id,
+                existingValue = storedExisting.content,
                 incomingValue = cleanContent,
                 detectedAtMs = System.currentTimeMillis(),
                 resolved = false,
@@ -166,20 +191,42 @@ class MemoryEngine(
             syncedToCloud = false,
         )
 
-        memoryDao.upsert(record.toEntity())
-        enqueueSync(entityId = record.id, operation = if (existing == null) "CREATE" else "UPDATE", record = record)
+        if (record.isPrivate) {
+            if (storedExisting != null) {
+                memoryDao.deleteById(storedExisting.id)
+                syncQueueDao.deleteMemoryOperations(storedExisting.id)
+                syncQueueDao.enqueue(
+                    PendingSyncEntity(
+                        id = UUID.randomUUID().toString(),
+                        entityType = "MEMORY",
+                        entityId = storedExisting.id,
+                        operation = "DELETE",
+                        payloadJson = JSONObject().put("id", storedExisting.id).toString(),
+                        retryCount = 0,
+                        status = "PENDING",
+                        createdAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            _privateSessionMemories.value = _privateSessionMemories.value + (cleanKey to record)
+        } else {
+            memoryDao.upsert(record.toEntity())
+            _privateSessionMemories.value = _privateSessionMemories.value - cleanKey
+            enqueueSync(entityId = record.id, operation = if (existing == null) "CREATE" else "UPDATE", record = record)
+        }
         eventBus.emit(BrainEvent.MemoryMutated(record.id, if (existing == null) "CREATE" else "UPDATE"))
         return BrainResult.Success(record)
     }
 
     suspend fun correctMemory(id: String, correctedContent: String): BrainResult<MemoryRecord> {
-        val existing = memoryDao.findById(id)
+        val existing = _privateSessionMemories.value.values.firstOrNull { it.id == id }
+            ?: memoryDao.findById(id)?.toDomain()
             ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Memory $id not found.")
         return saveMemory(
-            type = MemoryType.entries.firstOrNull { it.name == existing.type } ?: MemoryType.LONG_TERM,
-            key = existing.memoryKey,
+            type = existing.type,
+            key = existing.key,
             content = correctedContent,
-            tags = existing.tagsCsv.split(",").filter { it.isNotBlank() },
+            tags = existing.tags,
             importance = existing.importance,
             consentGranted = existing.consentGranted,
             isPrivate = existing.isPrivate,
@@ -189,6 +236,12 @@ class MemoryEngine(
     }
 
     suspend fun deleteMemory(id: String): BrainResult<Unit> {
+        val privateEntry = _privateSessionMemories.value.entries.firstOrNull { it.value.id == id }
+        if (privateEntry != null) {
+            _privateSessionMemories.value = _privateSessionMemories.value - privateEntry.key
+            eventBus.emit(BrainEvent.MemoryMutated(id, "DELETE"))
+            return BrainResult.Success(Unit)
+        }
         val existing = memoryDao.findById(id)
             ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Memory $id not found.")
         memoryDao.deleteById(id)
@@ -219,8 +272,8 @@ class MemoryEngine(
 
     suspend fun search(query: String, includePrivate: Boolean = false, limit: Int = 10): List<MemoryRecord> {
         val tokens = query.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
-        val all = memoryDao.getAll().map { it.toDomain() }
-            .filter { includePrivate || !it.isPrivate }
+        val all = memoryDao.getAll().map { it.toDomain() } +
+            if (includePrivate) _privateSessionMemories.value.values else emptyList()
         if (tokens.isEmpty()) return all.sortedByDescending { it.importance }.take(limit)
 
         return all.mapNotNull { rec ->
@@ -238,27 +291,27 @@ class MemoryEngine(
         return relevant.joinToString("\n") { "- [${it.type.name}] ${it.key}: ${it.content}" }
     }
 
-    suspend fun exportBackupJson(includePrivate: Boolean = false): String {
+    suspend fun exportBackupJson(): String {
         val root = JSONObject()
         root.put("schemaVersion", 1)
         root.put("exportedAtMs", System.currentTimeMillis())
         root.put("owner", DhannoConfig.OWNER_NAME)
         val items = JSONArray()
-        memoryDao.getAll().filter { includePrivate || !it.isPrivate }.forEach { entity ->
+        memoryDao.getAll().map { it.toDomain() }.filterNot { it.isPrivate }.forEach { record ->
             items.put(
                 JSONObject()
-                    .put("id", entity.id)
-                    .put("type", entity.type)
-                    .put("key", entity.memoryKey)
-                    .put("content", entity.content)
-                    .put("tagsCsv", entity.tagsCsv)
-                    .put("importance", entity.importance)
-                    .put("consentGranted", entity.consentGranted)
-                    .put("isPrivate", entity.isPrivate)
-                    .put("source", entity.source)
-                    .put("version", entity.version)
-                    .put("createdAtMs", entity.createdAtMs)
-                    .put("updatedAtMs", entity.updatedAtMs),
+                    .put("id", record.id)
+                    .put("type", record.type.name)
+                    .put("key", record.key)
+                    .put("content", record.content)
+                    .put("tagsCsv", record.tags.joinToString(","))
+                    .put("importance", record.importance)
+                    .put("consentGranted", record.consentGranted)
+                    .put("isPrivate", record.isPrivate)
+                    .put("source", record.source)
+                    .put("version", record.version)
+                    .put("createdAtMs", record.createdAtMs)
+                    .put("updatedAtMs", record.updatedAtMs),
             )
         }
         root.put("memories", items)
@@ -291,7 +344,12 @@ class MemoryEngine(
                 updatedAtMs = System.currentTimeMillis(),
                 syncedToCloud = false,
             )
-            memoryDao.upsert(entity)
+            if (entity.isPrivate) {
+                val record = entity.toDomain()
+                _privateSessionMemories.value = _privateSessionMemories.value + (record.key to record)
+            } else {
+                memoryDao.upsert(entity)
+            }
             restored++
         }
         BrainResult.Success(restored)
@@ -307,13 +365,15 @@ class MemoryEngine(
     }
 
     private suspend fun enqueueSync(entityId: String, operation: String, record: MemoryRecord) {
+        if (record.isPrivate) return
+
         val payload = JSONObject()
             .put("id", record.id)
             .put("type", record.type.name)
             .put("key", record.key)
-            .put("content", if (record.isPrivate) "[PRIVATE_EXCLUDED_FROM_CLOUD]" else record.content)
+            .put("content", record.content)
             .put("importance", record.importance)
-            .put("isPrivate", record.isPrivate)
+            .put("isPrivate", false)
             .put("version", record.version)
             .put("updatedAtMs", record.updatedAtMs)
             .toString()

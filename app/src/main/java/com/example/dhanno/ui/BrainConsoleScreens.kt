@@ -430,7 +430,7 @@ fun MemoryTab(viewModel: BrainViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Owner Memory Center (Room)", style = MaterialTheme.typography.titleMedium)
+                Text("Owner Memory Center", style = MaterialTheme.typography.titleMedium)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (memoryEnabled) "Active" else "Paused", style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.width(6.dp))
@@ -452,7 +452,7 @@ fun MemoryTab(viewModel: BrainViewModel) {
             OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("Content") }, modifier = Modifier.fillMaxWidth().testTag("memory_content_input"))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Private (exclude from cloud/export)")
+                    Text("Private (temporary session only)")
                     Spacer(Modifier.width(8.dp))
                     Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
                 }
@@ -486,6 +486,18 @@ fun MemoryTab(viewModel: BrainViewModel) {
                     modifier = Modifier.weight(1f).testTag("purge_memories_button"),
                 ) {
                     Text("Forget All")
+                }
+            }
+        }
+
+        if (memories.any { it.isPrivate }) {
+            item {
+                OutlinedButton(
+                    onClick = viewModel::clearPrivateSession,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseDanger),
+                    modifier = Modifier.fillMaxWidth().testTag("clear_private_session_button"),
+                ) {
+                    Text("End Private Session and Forget Private Memories")
                 }
             }
         }

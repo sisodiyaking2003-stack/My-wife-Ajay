@@ -56,7 +56,7 @@ object DhannoConfig {
 
 enum class ServiceStatus(val label: String) {
     OPERATIONAL("Operational (Local)"),
-    PLACEHOLDER_FIREBASE_REQUIRED("Placeholder — Firebase Required"),
+    PLACEHOLDER_FIREBASE_REQUIRED("AI Provider Not Configured"),
     UNCONFIGURED_EXTERNAL("Unconfigured — External Setup Needed"),
     SAFETY_LOCKED("Safety Locked — Disabled by Policy"),
 }

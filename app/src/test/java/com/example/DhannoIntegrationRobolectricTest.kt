@@ -10,6 +10,8 @@ import com.example.dhanno.core.MemoryType
 import com.example.dhanno.core.TaskStatus
 import com.example.dhanno.core.UserRole
 import com.example.dhanno.memory.DhannoDatabase
+import com.example.dhanno.memory.MemoryEntity
+import com.example.dhanno.memory.PendingSyncEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -69,9 +71,135 @@ class DhannoIntegrationRobolectricTest {
         assertEquals(1, hits.size)
 
         brain.memoryEngine.saveMemory(MemoryType.LONG_TERM, "secret_note", "Private data", isPrivate = true)
-        val backupJson = brain.memoryEngine.exportBackupJson(includePrivate = false)
+        val backupJson = brain.memoryEngine.exportBackupJson()
         assertTrue(backupJson.contains("Udaipur"))
         assertFalse(backupJson.contains("Private data"))
+    }
+
+    @Test
+    fun `private memory remains in the temporary session and is cleared with it`() = runTest {
+        val result = brain.memoryEngine.saveMemory(
+            MemoryType.LONG_TERM,
+            "session_secret",
+            "Temporary private note",
+            isPrivate = true,
+        )
+        assertTrue(result is BrainResult.Success)
+        val privateRecord = (result as BrainResult.Success).data
+
+        assertFalse(db.memoryDao().getAll().any { it.id == privateRecord.id })
+        assertFalse(db.syncQueueDao().getPending().any { it.entityType == "MEMORY" && it.entityId == privateRecord.id })
+        assertTrue(brain.memoryEngine.search("Temporary", includePrivate = true).any { it.id == privateRecord.id })
+        assertTrue(brain.memoryEngine.exportBackupJson().contains("Temporary private note").not())
+
+        brain.memoryEngine.clearPrivateSession()
+        assertFalse(brain.memoryEngine.search("Temporary", includePrivate = true).any { it.id == privateRecord.id })
+    }
+
+    @Test
+    fun `changing public memory to private queues only a content-free remote deletion`() = runTest {
+        val publicRecord = brain.memoryEngine.saveMemory(MemoryType.LONG_TERM, "private_toggle", "Sensitive note")
+        assertTrue(publicRecord is BrainResult.Success)
+        val record = (publicRecord as BrainResult.Success).data
+        assertTrue(db.syncQueueDao().getPending().any { it.entityType == "MEMORY" && it.entityId == record.id })
+
+        val privateRecord = brain.memoryEngine.saveMemory(
+            MemoryType.LONG_TERM,
+            "private_toggle",
+            "Sensitive note",
+            isPrivate = true,
+        )
+        assertTrue(privateRecord is BrainResult.Success)
+        val pending = db.syncQueueDao().getPending().filter { it.entityType == "MEMORY" && it.entityId == record.id }
+        assertEquals(1, pending.size)
+        assertEquals("DELETE", pending.single().operation)
+        assertFalse(pending.single().payloadJson.contains("Sensitive note"))
+
+        assertTrue(brain.memoryEngine.deleteMemory(record.id) is BrainResult.Success)
+        assertEquals(1, db.syncQueueDao().getPending().count { it.entityType == "MEMORY" && it.entityId == record.id })
+    }
+
+    @Test
+    fun `v2 to v3 migration removes private Room rows and pending private upserts`() = runTest {
+        val now = System.currentTimeMillis()
+        db.memoryDao().upsert(
+            MemoryEntity(
+                id = "legacy-private",
+                type = MemoryType.LONG_TERM.name,
+                memoryKey = "old_private",
+                content = "Legacy private content",
+                tagsCsv = "",
+                importance = 5,
+                consentGranted = true,
+                isPrivate = true,
+                source = "legacy",
+                version = 1,
+                createdAtMs = now,
+                updatedAtMs = now,
+                syncedToCloud = false,
+            ),
+        )
+        db.memoryDao().upsert(
+            MemoryEntity(
+                id = "public-memory",
+                type = MemoryType.LONG_TERM.name,
+                memoryKey = "public",
+                content = "Keep this public content",
+                tagsCsv = "",
+                importance = 5,
+                consentGranted = true,
+                isPrivate = false,
+                source = "legacy",
+                version = 1,
+                createdAtMs = now,
+                updatedAtMs = now,
+                syncedToCloud = false,
+            ),
+        )
+        db.syncQueueDao().enqueue(
+            PendingSyncEntity(
+                id = "private-upsert",
+                entityType = "MEMORY",
+                entityId = "legacy-private",
+                operation = "CREATE",
+                payloadJson = """{"isPrivate":true,"content":"Legacy private content"}""",
+                retryCount = 0,
+                status = "PENDING",
+                createdAtMs = now,
+            ),
+        )
+        db.syncQueueDao().enqueue(
+            PendingSyncEntity(
+                id = "redacted-private-upsert",
+                entityType = "MEMORY",
+                entityId = "legacy-private-redacted",
+                operation = "CREATE",
+                payloadJson = """{"content":"[PRIVATE_EXCLUDED_FROM_CLOUD]"}""",
+                retryCount = 0,
+                status = "PENDING",
+                createdAtMs = now,
+            ),
+        )
+        db.syncQueueDao().enqueue(
+            PendingSyncEntity(
+                id = "public-upsert",
+                entityType = "MEMORY",
+                entityId = "public-memory",
+                operation = "CREATE",
+                payloadJson = """{"isPrivate":false,"content":"Keep this public content"}""",
+                retryCount = 0,
+                status = "PENDING",
+                createdAtMs = now,
+            ),
+        )
+
+        DhannoDatabase.MIGRATION_2_3.migrate(db.openHelper.writableDatabase)
+
+        assertFalse(db.memoryDao().getAll().any { it.isPrivate || it.content == "Legacy private content" })
+        assertTrue(db.memoryDao().getAll().any { it.id == "public-memory" })
+        val pending = db.syncQueueDao().getPending()
+        assertFalse(pending.any { it.id == "private-upsert" || it.id == "redacted-private-upsert" })
+        assertTrue(pending.any { it.id == "public-upsert" })
     }
 
     @Test
@@ -411,7 +539,7 @@ class DhannoIntegrationRobolectricTest {
         val edited = (brain.memoryEngine.correctMemory(saved.id, "Master Kotlin & Compose") as BrainResult.Success).data
         assertEquals("Master Kotlin & Compose", edited.content)
 
-        val backupJson = brain.memoryEngine.exportBackupJson(includePrivate = false)
+        val backupJson = brain.memoryEngine.exportBackupJson()
         assertTrue(backupJson.contains("Master Kotlin & Compose"))
 
         brain.memoryEngine.purgeAllMemories()

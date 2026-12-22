@@ -307,7 +307,7 @@ class BrainViewModel(val brain: DhannoMasterBrain) : ViewModel() {
 
     fun exportBackup() {
         viewModelScope.launch {
-            _backupExportPreview.value = brain.memoryEngine.exportBackupJson(includePrivate = false)
+            _backupExportPreview.value = brain.memoryEngine.exportBackupJson()
             _toastBanner.value = "Backup JSON generated locally (private entries excluded)."
         }
     }
@@ -345,6 +345,11 @@ class BrainViewModel(val brain: DhannoMasterBrain) : ViewModel() {
     fun setMemoryEnabled(enabled: Boolean) {
         brain.memoryEngine.setMemoryEnabled(enabled)
         _toastBanner.value = if (enabled) "Memory enabled." else "Memory disabled by owner."
+    }
+
+    fun clearPrivateSession() {
+        brain.memoryEngine.clearPrivateSession()
+        _toastBanner.value = "Temporary private-session memories cleared."
     }
 
     fun editMemory(id: String, newContent: String) {
