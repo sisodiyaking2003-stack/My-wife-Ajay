@@ -16,12 +16,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,11 +67,13 @@ import com.example.dhanno.memory.DhannoDatabase
 import com.example.dhanno.ui.AgentsToolsTab
 import com.example.dhanno.ui.AuthScreen
 import com.example.dhanno.ui.BrainChatTab
+import com.example.dhanno.ui.ExpansionEcosystemScreen
 import com.example.dhanno.ui.FinanceTradingTab
 import com.example.dhanno.ui.FutureExpansionScreen
 import com.example.dhanno.ui.MasterHubScreen
 import com.example.dhanno.ui.MemoryTab
 import com.example.dhanno.ui.SystemHealthTab
+import com.example.dhanno.ui.UniversalOperatorScreen
 import com.example.dhanno.viewmodel.BrainViewModel
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.Firebase
@@ -211,6 +215,8 @@ fun DhannoBrainConsoleHost(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showFutureCenter by remember { mutableStateOf(false) }
     var showMasterHub by remember { mutableStateOf(false) }
+    var showEcosystemCenter by remember { mutableStateOf(false) }
+    var showOperator by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val toastBanner by viewModel.toastBanner.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
@@ -228,7 +234,7 @@ fun DhannoBrainConsoleHost(
         }
     }
 
-    if (selectedTab != 0 && !showFutureCenter && !showMasterHub) {
+    if (selectedTab != 0 && !showFutureCenter && !showMasterHub && !showEcosystemCenter && !showOperator) {
         BackHandler { selectedTab = 0 }
     }
 
@@ -247,10 +253,15 @@ fun DhannoBrainConsoleHost(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    if (showFutureCenter || showMasterHub) {
+                    if (showFutureCenter || showMasterHub || showEcosystemCenter || showOperator) {
                         IconButton(
                             onClick = {
-                                if (showFutureCenter) showFutureCenter = false else showMasterHub = false
+                                when {
+                                    showOperator -> showOperator = false
+                                    showEcosystemCenter -> showEcosystemCenter = false
+                                    showFutureCenter -> showFutureCenter = false
+                                    else -> showMasterHub = false
+                                }
                             },
                             modifier = Modifier.testTag("overlay_back_button"),
                         ) {
@@ -264,6 +275,8 @@ fun DhannoBrainConsoleHost(
                 title = {
                     Text(
                         text = when {
+                            showOperator -> "Universal AI Operator"
+                            showEcosystemCenter -> "Self-Upgrade & Ecosystem"
                             showFutureCenter -> "Future Features & Expansion"
                             showMasterHub -> "DHANNO Master Hub"
                             else -> "DHANNO AI • Master Brain"
@@ -272,14 +285,38 @@ fun DhannoBrainConsoleHost(
                     )
                 },
                 actions = {
-                    if (!showFutureCenter && !showMasterHub) {
+                    if (!showOperator) {
+                        IconButton(
+                            onClick = { showOperator = true },
+                            modifier = Modifier.testTag("open_operator_topbar"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RocketLaunch,
+                                contentDescription = "Open Universal AI Operator (25 Agents)",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (!showFutureCenter && !showMasterHub && !showEcosystemCenter && !showOperator) {
                         IconButton(
                             onClick = { showMasterHub = true },
                             modifier = Modifier.testTag("open_master_hub_topbar"),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DashboardCustomize,
-                                contentDescription = "Open Avatar, Voice, Studio, API & Security Hub",
+                                contentDescription = "Open Owner Control Center & Hub",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (!showEcosystemCenter) {
+                        IconButton(
+                            onClick = { showEcosystemCenter = true },
+                            modifier = Modifier.testTag("open_ecosystem_topbar"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Build,
+                                contentDescription = "Open Self-Upgrade, API Market, Plugins & Code Lab",
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -327,7 +364,7 @@ fun DhannoBrainConsoleHost(
             )
         },
         bottomBar = {
-            if (!showFutureCenter && !showMasterHub) {
+            if (!showFutureCenter && !showMasterHub && !showEcosystemCenter && !showOperator) {
                 NavigationBar(
                     windowInsets = WindowInsets.navigationBars,
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -347,6 +384,18 @@ fun DhannoBrainConsoleHost(
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             when {
+                showOperator -> UniversalOperatorScreen(
+                    viewModel = viewModel,
+                    onBack = { showOperator = false },
+                )
+                showEcosystemCenter -> ExpansionEcosystemScreen(
+                    viewModel = viewModel,
+                    onOpenFutureCenter = {
+                        showEcosystemCenter = false
+                        showFutureCenter = true
+                    },
+                    onBack = { showEcosystemCenter = false },
+                )
                 showFutureCenter -> FutureExpansionScreen(
                     viewModel = viewModel,
                     isSignedIn = isSignedIn,
@@ -355,6 +404,8 @@ fun DhannoBrainConsoleHost(
                 showMasterHub -> MasterHubScreen(
                     viewModel = viewModel,
                     onOpenFutureCenter = { showFutureCenter = true },
+                    onOpenEcosystemCenter = { showEcosystemCenter = true },
+                    onOpenOperator = { showOperator = true },
                     onBack = { showMasterHub = false },
                 )
                 else -> when (selectedTab) {

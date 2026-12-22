@@ -34,7 +34,35 @@ import com.example.dhanno.memory.BusinessEntryEntity
 import com.example.dhanno.memory.PendingSyncEntity
 import com.example.dhanno.memory.PlanningGoalEntity
 import com.example.dhanno.memory.TradeJournalEntity
+import com.example.dhanno.ecosystem.ApiPricingTier
+import com.example.dhanno.ecosystem.ApiProviderEntry
+import com.example.dhanno.ecosystem.CapabilityAuditSummary
+import com.example.dhanno.ecosystem.CostBudgetConfig
+import com.example.dhanno.ecosystem.CustomSpecialistAgent
+import com.example.dhanno.ecosystem.MaintenanceAuditReport
+import com.example.dhanno.ecosystem.OwnerEcosystemToggles
+import com.example.dhanno.ecosystem.SelfCodeBranch
+import com.example.dhanno.ecosystem.UpgradeSchedule
+import com.example.dhanno.ecosystem.UpgradeTask
+import com.example.dhanno.ecosystem.VersionRestorePoint
+import com.example.dhanno.operator.CompanionState
+import com.example.dhanno.operator.CompanionStyle
+import com.example.dhanno.operator.FleetAgentProfile
+import com.example.dhanno.operator.ModelRouteEntry
+import com.example.dhanno.operator.NotificationFrequency
+import com.example.dhanno.operator.OperatorTaskCheckpoint
+import com.example.dhanno.operator.ScreenAnalysisResult
+import com.example.dhanno.operator.ScreenDataRetention
+import com.example.dhanno.operator.ScreenGuardConfig
+import com.example.dhanno.integrations.EndpointProbeResult
+import com.example.dhanno.integrations.OAuthConnectorStatus
+import com.example.dhanno.integrations.VerifiedResearchResult
+import com.example.dhanno.operator.GeneratedProjectReport
+import com.example.dhanno.operator.SoftwareProjectBlueprint
+import com.example.dhanno.operator.SoftwareProjectType
+import com.example.dhanno.plugins.PluginLifecycleMeta
 import com.example.dhanno.selfimprovement.ImprovementProposal
+import com.example.dhanno.services.DhannoMediaProjectionService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -142,6 +170,44 @@ class BrainViewModel(val brain: DhannoMasterBrain) : ViewModel() {
     val proposals: StateFlow<List<ImprovementProposal>> = brain.selfImprovementEngine.proposals
     val pendingApprovals: StateFlow<List<ApprovalRequest>> = brain.securityEngine.pendingApprovals
     val plugins: StateFlow<List<PluginDescriptor>> = brain.pluginRegistry.descriptors
+    val pluginMeta: StateFlow<Map<String, PluginLifecycleMeta>> = brain.pluginRegistry.lifecycleMeta
+    val ownerToggles: StateFlow<OwnerEcosystemToggles> = brain.ownerToggles
+    val upgradeSchedule: StateFlow<UpgradeSchedule> = brain.selfUpgradeEngine.schedule
+    val upgradeTasks: StateFlow<List<UpgradeTask>> = brain.selfUpgradeEngine.tasks
+    val capabilityAudit: StateFlow<CapabilityAuditSummary?> = brain.selfUpgradeEngine.lastAudit
+    val codeBranches: StateFlow<List<SelfCodeBranch>> = brain.selfUpgradeEngine.codeBranches
+    val upgradeLogs: StateFlow<List<String>> = brain.selfUpgradeEngine.logs
+    val restorePoints: StateFlow<List<VersionRestorePoint>> = brain.selfUpgradeEngine.restorePoints
+    val apiProviders: StateFlow<List<ApiProviderEntry>> = brain.apiMarketplaceEngine.providers
+    val costBudget: StateFlow<CostBudgetConfig> = brain.apiMarketplaceEngine.budget
+    val customAgents: StateFlow<List<CustomSpecialistAgent>> = brain.agentBuilderEngine.customAgents
+    val maintenanceReport: StateFlow<MaintenanceAuditReport?> = brain.maintenanceRepairEngine.lastReport
+    val backupHistory: StateFlow<List<Pair<String, String>>> = brain.maintenanceRepairEngine.backupHistory
+    val operatorFleet: StateFlow<List<FleetAgentProfile>> = brain.universalOperatorEngine.fleet
+    val operatorTasks: StateFlow<List<OperatorTaskCheckpoint>> = brain.universalOperatorEngine.tasks
+    val companionState: StateFlow<CompanionState> = brain.companionController.state
+    val screenGuardConfig: StateFlow<ScreenGuardConfig> = brain.screenUnderstandingEngine.config
+    val lastScreenAnalysis: StateFlow<ScreenAnalysisResult?> = brain.screenUnderstandingEngine.lastAnalysis
+    val modelRoutes: StateFlow<List<ModelRouteEntry>> = brain.modelRouterEngine.routes
+    val factoryBlueprints: StateFlow<List<SoftwareProjectBlueprint>> = brain.softwareFactoryEngine.workspaces
+    val oauthConnectors: StateFlow<List<OAuthConnectorStatus>> = brain.oauthManager.connectors
+    val isSharingActive: StateFlow<Boolean> = DhannoMediaProjectionService.isSharingActive
+    val projectionStatusMessage: StateFlow<String> = DhannoMediaProjectionService.lastStatusMessage
+
+    private val _lastResearchResult = MutableStateFlow<VerifiedResearchResult?>(null)
+    val lastResearchResult: StateFlow<VerifiedResearchResult?> = _lastResearchResult.asStateFlow()
+
+    private val _lastProbeResult = MutableStateFlow<EndpointProbeResult?>(null)
+    val lastProbeResult: StateFlow<EndpointProbeResult?> = _lastProbeResult.asStateFlow()
+
+    private val _lastGeneratedProject = MutableStateFlow<GeneratedProjectReport?>(null)
+    val lastGeneratedProject: StateFlow<GeneratedProjectReport?> = _lastGeneratedProject.asStateFlow()
+
+    private val _lastRealNetworkOnline = MutableStateFlow<Boolean?>(null)
+    val lastRealNetworkOnline: StateFlow<Boolean?> = _lastRealNetworkOnline.asStateFlow()
+
+    private val _lastPkcePreview = MutableStateFlow<String?>(null)
+    val lastPkcePreview: StateFlow<String?> = _lastPkcePreview.asStateFlow()
 
     val memories: StateFlow<List<MemoryRecord>> = brain.memoryEngine.allMemories
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -668,6 +734,440 @@ class BrainViewModel(val brain: DhannoMasterBrain) : ViewModel() {
     private fun refreshTradingAnalytics() {
         viewModelScope.launch {
             _tradingAnalytics.value = brain.tradingEngine.computeAnalytics()
+        }
+    }
+
+    // ── Owner Ecosystem Control Actions ───────────────────────────────────────
+
+    fun updateOwnerToggles(updated: OwnerEcosystemToggles) {
+        brain.updateOwnerToggles(updated)
+        _toastBanner.value = "Owner controls saved."
+    }
+
+    fun triggerEmergencyStop() {
+        viewModelScope.launch {
+            brain.triggerEmergencyStop()
+            _toastBanner.value = "EMERGENCY STOP active — autonomous jobs, upgrades & voice halted."
+        }
+    }
+
+    fun clearEmergencyStop() {
+        brain.clearEmergencyStop()
+        _toastBanner.value = "Emergency stop cleared. Owner controls remain enforced."
+    }
+
+    fun captureRestorePoint(label: String) {
+        val pt = brain.saveVersionRestorePoint(label.ifBlank { "Manual owner snapshot" })
+        _toastBanner.value = "Saved restore point '${pt.label}'."
+    }
+
+    fun restoreVersionPoint(pointId: String) {
+        when (val res = brain.restoreVersionPoint(pointId)) {
+            is BrainResult.Success -> _toastBanner.value = "Restored '${res.data.label}' (${res.data.version})."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    // ── Self-Upgrade & Code Lab Actions ───────────────────────────────────────
+
+    fun setUpgradeSchedule(schedule: UpgradeSchedule) {
+        brain.selfUpgradeEngine.setSchedule(schedule)
+        _toastBanner.value = "Update schedule: ${schedule.label}."
+    }
+
+    fun runCapabilityAudit() {
+        val report = buildHealthReport()
+        val operational = report.modules.count { it.status == ServiceStatus.OPERATIONAL }
+        val unconfiguredApis = apiProviders.value.count { !it.configured && !it.safetyLocked }
+        val pendingFuture = futureFeatures.value.count {
+            it.status != FeatureStatus.IMPLEMENTED
+        }
+        val activeCustom = customAgents.value.count { it.active }
+        val audit = brain.selfUpgradeEngine.runCapabilityAudit(
+            totalModules = report.modules.size,
+            operationalModules = operational,
+            builtInAgents = brain.orchestrator.getRegisteredRoles().size,
+            customActiveAgents = activeCustom,
+            totalPlugins = plugins.value.size,
+            unconfiguredApis = unconfiguredApis,
+            pendingFutureFeatures = pendingFuture,
+            aiLive = isAiLive,
+            cloudLive = isCloudLive,
+        )
+        _toastBanner.value = "Audit complete: ${audit.operationalModules}/${audit.totalModules} operational, ${audit.recommendations.size} tip(s)."
+    }
+
+    fun startOrResumeUpgradeTask(taskId: String) {
+        if (!ownerToggles.value.selfUpgradeEnabled) {
+            _toastBanner.value = "Self-Upgrade is switched OFF in Owner Control Center."
+            return
+        }
+        when (val res = brain.selfUpgradeEngine.startOrResumeTask(taskId)) {
+            is BrainResult.Success -> _toastBanner.value = "${res.data.title}: ${res.data.status.label} (${res.data.progressPct}%)"
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun pauseUpgradeTask(taskId: String) {
+        brain.selfUpgradeEngine.pauseTask(taskId)
+        _toastBanner.value = "Upgrade task paused."
+    }
+
+    fun cancelUpgradeTask(taskId: String) {
+        brain.selfUpgradeEngine.cancelTask(taskId)
+        _toastBanner.value = "Upgrade task cancelled."
+    }
+
+    fun retryUpgradeTask(taskId: String) {
+        brain.selfUpgradeEngine.retryTask(taskId)
+        _toastBanner.value = "Upgrade task reset for retry."
+    }
+
+    fun createCodeBranch(title: String, issue: String, file: String, diff: String) {
+        when (val res = brain.selfUpgradeEngine.createCodeImprovementBranch(title, issue, file, diff)) {
+            is BrainResult.Success -> _toastBanner.value = "Created isolated branch '${res.data.branchName}'."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun verifyCodeBranch(branchId: String) {
+        when (val res = brain.selfUpgradeEngine.runBranchVerification(branchId)) {
+            is BrainResult.Success -> _toastBanner.value = "Branch check: ${res.data.candidateBuildStatus}"
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun decideCodeBranch(branchId: String, approve: Boolean) {
+        when (val res = brain.selfUpgradeEngine.approveCodeBranch(branchId, approve)) {
+            is BrainResult.Success -> _toastBanner.value = "Branch ${res.data.approvalStatus.name}."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    // ── API Marketplace & Cost Management Actions ─────────────────────────────
+
+    fun toggleApiProvider(providerId: String, enabled: Boolean, ownerAuthorizedPaid: Boolean = false) {
+        val requirePaid = ownerToggles.value.requireApprovalForPaidApis
+        when (val res = brain.apiMarketplaceEngine.setProviderEnabled(providerId, enabled, ownerAuthorizedPaid, requirePaid)) {
+            is BrainResult.Success -> _toastBanner.value = "${res.data.name}: ${if (res.data.enabled) "Enabled" else "Disabled"}."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun addCustomApi(name: String, category: String, url: String, tier: ApiPricingTier, cost: Double, privacy: String, requiresKey: Boolean) {
+        when (val res = brain.apiMarketplaceEngine.addCustomEndpoint(name, category, url, tier, cost, privacy, requiresKey)) {
+            is BrainResult.Success -> _toastBanner.value = "Added custom API '${res.data.name}'."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun removeCustomApi(providerId: String) {
+        when (val res = brain.apiMarketplaceEngine.removeCustomProvider(providerId)) {
+            is BrainResult.Success -> _toastBanner.value = "Removed custom API."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun testApiProvider(providerId: String) {
+        when (val res = brain.apiMarketplaceEngine.testProviderConnectivity(providerId)) {
+            is BrainResult.Success -> _toastBanner.value = res.data
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun switchApiToFreeAlternative(providerId: String) {
+        when (val res = brain.apiMarketplaceEngine.switchToFallback(providerId)) {
+            is BrainResult.Success -> _toastBanner.value = "Switched to free alternative '${res.data.name}'."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun updateBudgetConfig(monthlyBudgetUsd: Double, alertPct: Int, preferFree: Boolean) {
+        brain.apiMarketplaceEngine.updateBudgetSettings(monthlyBudgetUsd, alertPct, preferFree)
+        _toastBanner.value = "Budget updated ($${"%.2f".format(monthlyBudgetUsd)}/mo, alert at $alertPct%)."
+    }
+
+    // ── Plugin Lifecycle Actions ──────────────────────────────────────────────
+
+    fun installApprovedPlugin(name: String, version: String, sourceTrust: String, desc: String) {
+        if (!ownerToggles.value.pluginInstallEnabled) {
+            _toastBanner.value = "Plugin installation is turned OFF in Owner Control Center."
+            return
+        }
+        when (val res = brain.pluginRegistry.installApprovedPlugin(name, com.example.dhanno.core.PluginCategory.EXTERNAL_API, version, sourceTrust, desc, ownerApproved = true)) {
+            is BrainResult.Success -> _toastBanner.value = "Installed approved plugin '${res.data.name}' (v${res.data.version})."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun updatePluginDemo(pluginId: String, newVersion: String, simulateFailure: Boolean) {
+        when (val res = brain.pluginRegistry.updatePluginWithRollback(pluginId, newVersion, simulateFailure)) {
+            is BrainResult.Success -> _toastBanner.value = "Updated '${res.data.name}' to v${res.data.version}."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun rollbackPlugin(pluginId: String) {
+        when (val res = brain.pluginRegistry.rollbackPlugin(pluginId)) {
+            is BrainResult.Success -> _toastBanner.value = "Rolled back '${res.data.name}' to v${res.data.version}."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun uninstallPlugin(pluginId: String) {
+        when (val res = brain.pluginRegistry.uninstallCustomPlugin(pluginId)) {
+            is BrainResult.Success -> _toastBanner.value = "Plugin uninstalled."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun checkPluginHealth(pluginId: String) {
+        when (val res = brain.pluginRegistry.runHealthCheck(pluginId)) {
+            is BrainResult.Success -> _toastBanner.value = "${res.data.pluginId} health: ${res.data.healthStatus}"
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    // ── Agent Builder Actions ─────────────────────────────────────────────────
+
+    fun createCustomAgent(name: String, hindiName: String, domain: String, instructions: String, sensitive: Boolean) {
+        if (!ownerToggles.value.agentCreationEnabled) {
+            _toastBanner.value = "Agent Creation is turned OFF in Owner Control Center."
+            return
+        }
+        when (val res = brain.agentBuilderEngine.createAgent(name, hindiName, domain, instructions, listOf("memory.search"), sensitive)) {
+            is BrainResult.Success -> _toastBanner.value = "Created helper agent '${res.data.name}'. Run sandbox test next."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun testCustomAgent(agentId: String) {
+        when (val res = brain.agentBuilderEngine.testAgentInSandbox(agentId)) {
+            is BrainResult.Success -> _toastBanner.value = res.data.testSummary
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun toggleCustomAgentActive(agentId: String, active: Boolean, approved: Boolean = false) {
+        when (val res = brain.agentBuilderEngine.setAgentActive(agentId, active, approved)) {
+            is BrainResult.Success -> _toastBanner.value = "${res.data.name}: ${if (res.data.active) "Activated" else "Deactivated"}."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun deleteCustomAgent(agentId: String) {
+        when (val res = brain.agentBuilderEngine.deleteAgent(agentId)) {
+            is BrainResult.Success -> _toastBanner.value = "Custom agent deleted."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun proposeSpecialistAgents() {
+        val list = brain.agentBuilderEngine.proposeMissingSpecialistAgents()
+        _toastBanner.value = if (list.isNotEmpty()) "Proposed ${list.size} specialist helper agent(s)." else "All suggested helper agents already exist."
+    }
+
+    // ── Maintenance & Repair Actions ──────────────────────────────────────────
+
+    fun runFullMaintenanceAudit() {
+        viewModelScope.launch {
+            val apiFailures = apiProviders.value.sumOf { it.failureCount }
+            val customCount = apiProviders.value.count { it.isCustom }
+            val report = brain.maintenanceRepairEngine.runFullHealthAudit(
+                isOnline = isOnline.value,
+                pendingSyncTasks = syncQueue.value.size,
+                aiStatus = brain.aiRepository.status,
+                cloudStatus = brain.cloudSyncAdapter.status,
+                apiFailureCount = apiFailures,
+                customApiCount = customCount,
+            )
+            _toastBanner.value = "Maintenance Audit: ${report.overallStatus.label} (${report.checks.size} checks)."
+        }
+    }
+
+    fun runSafeMaintenanceRepairs() {
+        viewModelScope.launch {
+            val rep = brain.maintenanceRepairEngine.runSafeRepairs()
+            _toastBanner.value = "Backup ${rep.backupSnapshotId} saved • ${rep.repairsApplied.size} safe check(s) applied."
+        }
+    }
+
+    // ── Universal AI Operator, 25 Agents, Companion, Screen Guard & Factory ───
+
+    fun runOperatorGoal(goal: String) {
+        brain.companionController.updateNarrative("Planning goal", goal.take(60))
+        when (val res = brain.universalOperatorEngine.planAndRunGoal(goal)) {
+            is BrainResult.Success -> {
+                val cp = res.data
+                brain.companionController.updateNarrative(
+                    activity = "Goal ${cp.overallStatus.name}",
+                    reason = cp.explanation,
+                    approvalNeeded = cp.requiresOwnerApproval,
+                )
+                _toastBanner.value = "${cp.domain}: ${cp.completedCount} done, ${cp.pendingCount} pending, ${cp.blockedCount} blocked."
+            }
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun approveOperatorCheckpoint(checkpointId: String) {
+        when (val res = brain.universalOperatorEngine.approveCheckpoint(checkpointId)) {
+            is BrainResult.Success -> _toastBanner.value = "Approved → ${res.data.overallStatus.name}."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun setFleetAgentEnabled(agentId: String, enabled: Boolean) {
+        when (val res = brain.universalOperatorEngine.setAgentEnabled(agentId, enabled)) {
+            is BrainResult.Success -> _toastBanner.value = "${res.data.name}: ${if (res.data.enabled) "ON" else "OFF"}"
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun setCompanionQuietMode(enabled: Boolean) = brain.companionController.setQuietMode(enabled)
+    fun setCompanionMuted(muted: Boolean) {
+        brain.companionController.setMuted(muted)
+        if (muted) brain.voiceEngine.interruptSpeaking()
+    }
+    fun setCompanionPaused(paused: Boolean) = brain.companionController.setPaused(paused)
+    fun setNotificationFrequency(freq: NotificationFrequency) = brain.companionController.setNotificationFrequency(freq)
+    fun setCompanionStyle(style: CompanionStyle) = brain.companionController.setStyle(style)
+    fun setCompanionSpeakingRate(rate: Float) {
+        brain.companionController.setSpeakingRate(rate)
+        brain.voiceEngine.speechRate = rate.coerceIn(0.6f, 1.6f)
+    }
+
+    fun setScreenUnderstandingEnabled(enabled: Boolean) {
+        brain.screenUnderstandingEngine.setGlobalEnabled(enabled)
+        _toastBanner.value = if (enabled) "Screen Guard opt-in enabled (sensitive screens stay blocked)." else "Screen Understanding OFF."
+    }
+
+    fun stopScreenAccess() {
+        brain.screenUnderstandingEngine.stopScreenAccess()
+        _toastBanner.value = "Screen access stopped immediately."
+    }
+
+    fun setScreenRetention(retention: ScreenDataRetention) = brain.screenUnderstandingEngine.setRetention(retention)
+    fun setScreenAppAllowed(pkg: String, allowed: Boolean) = brain.screenUnderstandingEngine.setAppAllowed(pkg, allowed)
+
+    fun analyzeSampleScreen(pkg: String, text: String) {
+        when (val res = brain.screenUnderstandingEngine.analyzeScreenSnapshot(pkg, text)) {
+            is BrainResult.Success -> _toastBanner.value = if (res.data.blockedSensitive) "Blocked sensitive screen safely." else "Screen context analyzed."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun generateFactoryBlueprint(name: String, type: SoftwareProjectType) {
+        when (val res = brain.softwareFactoryEngine.generateBlueprint(name, type)) {
+            is BrainResult.Success -> _toastBanner.value = "Blueprint created for '${res.data.name}' (${res.data.fileTree.size} files)."
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun deleteFactoryBlueprint(id: String) {
+        brain.softwareFactoryEngine.deleteBlueprint(id)
+        _toastBanner.value = "Removed workspace blueprint."
+    }
+
+    // ── Live Integrations: OAuth, Web Research, Real Network, Factory Files & Resume ──
+
+    fun generatePkceForConnector(providerId: String) {
+        when (val res = brain.oauthManager.preparePkceChallenge(providerId)) {
+            is BrainResult.Success -> {
+                val p = res.data
+                _lastPkcePreview.value = "PKCE S256 Ready • state=${p.stateToken.take(10)}… • challenge=${p.codeChallengeS256.take(12)}… • scopes=${p.scopes.size}"
+                _toastBanner.value = "PKCE S256 challenge prepared for ${p.providerId}."
+            }
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun openWhatsAppDraft(context: android.content.Context, phoneDigits: String, message: String) {
+        when (val res = brain.oauthManager.openWhatsAppDraft(context, phoneDigits, message)) {
+            is BrainResult.Success -> _toastBanner.value = res.data
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun openEmailDraft(context: android.content.Context, recipient: String, subject: String, body: String) {
+        when (val res = brain.oauthManager.openEmailDraft(context, recipient, subject, body)) {
+            is BrainResult.Success -> _toastBanner.value = res.data
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun runLiveWikipediaSearch(query: String, hindiFirst: Boolean) {
+        viewModelScope.launch {
+            _toastBanner.value = "Searching live ${if (hindiFirst) "Hindi" else "English"} Wikipedia…"
+            when (val res = brain.liveResearchClient.searchWikipedia(query, hindiFirst)) {
+                is BrainResult.Success -> {
+                    _lastResearchResult.value = res.data
+                    _toastBanner.value = "Verified summary received from ${res.data.sourceName}."
+                }
+                is BrainResult.Failure -> _toastBanner.value = res.message
+            }
+        }
+    }
+
+    fun runLiveWeatherLookup(lat: Double = 26.9124, lon: Double = 75.7873) {
+        viewModelScope.launch {
+            _toastBanner.value = "Fetching live Open-Meteo weather…"
+            when (val res = brain.liveResearchClient.fetchLiveWeather(lat, lon)) {
+                is BrainResult.Success -> {
+                    _lastResearchResult.value = res.data
+                    _toastBanner.value = "Live weather fetched."
+                }
+                is BrainResult.Failure -> _toastBanner.value = res.message
+            }
+        }
+    }
+
+    fun probeEndpoint(url: String) {
+        viewModelScope.launch {
+            when (val res = brain.liveResearchClient.probeHttpsEndpoint(url)) {
+                is BrainResult.Success -> {
+                    _lastProbeResult.value = res.data
+                    _toastBanner.value = res.data.message
+                }
+                is BrainResult.Failure -> {
+                    _lastProbeResult.value = null
+                    _toastBanner.value = res.message
+                }
+            }
+        }
+    }
+
+    fun checkRealNetworkStatus(context: android.content.Context) {
+        val online = brain.liveResearchClient.checkRealInternetAvailable(context)
+        _lastRealNetworkOnline.value = online
+        brain.offlineEngine.setConnectivity(online)
+        _toastBanner.value = if (online) "Real ConnectivityManager: ONLINE (validated)." else "Real ConnectivityManager: OFFLINE / unvalidated."
+    }
+
+    fun buildRealFactoryProject(workspaceRoot: java.io.File, name: String, type: SoftwareProjectType) {
+        when (val res = brain.softwareFactoryEngine.generateAndVerifyProjectFiles(workspaceRoot, name, type)) {
+            is BrainResult.Success -> {
+                _lastGeneratedProject.value = res.data
+                _toastBanner.value = res.data.verificationSummary
+            }
+            is BrainResult.Failure -> _toastBanner.value = res.message
+        }
+    }
+
+    fun getCrossDeviceSyncSummary(): String {
+        val nonPrivate = memories.value.count { !it.isPrivate }
+        return brain.checkpointStore.buildCrossDeviceSyncSummary(
+            nonPrivateMemoryCount = nonPrivate,
+            blueprintCount = factoryBlueprints.value.size,
+            checkpointCount = operatorTasks.value.size,
+            cloudSignedIn = isCloudLive,
+        )
+    }
+
+    fun resumePendingOperatorTasks() {
+        when (val res = brain.universalOperatorEngine.resumePendingCheckpoints(isOnline.value)) {
+            is BrainResult.Success -> _toastBanner.value = if (res.data > 0) "Resumed ${res.data} checkpoint(s)." else "No eligible offline checkpoints waiting to resume."
+            is BrainResult.Failure -> _toastBanner.value = res.message
         }
     }
 }

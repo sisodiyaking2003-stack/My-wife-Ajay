@@ -86,6 +86,8 @@ enum class HubSection(val label: String) {
 fun MasterHubScreen(
     viewModel: BrainViewModel,
     onOpenFutureCenter: () -> Unit,
+    onOpenEcosystemCenter: () -> Unit = onOpenFutureCenter,
+    onOpenOperator: () -> Unit = onOpenEcosystemCenter,
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
@@ -96,6 +98,9 @@ fun MasterHubScreen(
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val operatingMode by viewModel.operatingMode.collectAsStateWithLifecycle()
     val memoryEnabled by viewModel.memoryEnabled.collectAsStateWithLifecycle()
+    val ownerToggles by viewModel.ownerToggles.collectAsStateWithLifecycle()
+    val costBudget by viewModel.costBudget.collectAsStateWithLifecycle()
+    val restorePoints by viewModel.restorePoints.collectAsStateWithLifecycle()
     val permissionHistory by viewModel.permissionHistory.collectAsStateWithLifecycle()
     val avatarStyle by viewModel.avatarStyle.collectAsStateWithLifecycle()
     val selectedModel by viewModel.selectedModelId.collectAsStateWithLifecycle()
@@ -157,30 +162,59 @@ fun MasterHubScreen(
 
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Owner Controls & Safety Gates", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Local Long-Term Memory", modifier = Modifier.weight(1f))
-                                    Switch(checked = memoryEnabled, onCheckedChange = viewModel::setMemoryEnabled, modifier = Modifier.testTag("owner_memory_switch"))
-                                }
-                                val consentScopes = listOf(
-                                    "preference_learning" to "Preference Learning (अनुमति सहित)",
-                                    "proactive_suggestions" to "Proactive Suggestions",
-                                    "custom_voice_clone" to "Custom Voice Consent",
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Ecosystem Master Switches", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                val switchItems = listOf(
+                                    Triple("Autonomous Mode", ownerToggles.autonomousModeEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(autonomousModeEnabled = v)) },
+                                    Triple("Self-Upgrade Center", ownerToggles.selfUpgradeEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(selfUpgradeEnabled = v)) },
+                                    Triple("API Discovery", ownerToggles.apiDiscoveryEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(apiDiscoveryEnabled = v)) },
+                                    Triple("Plugin Installation", ownerToggles.pluginInstallEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(pluginInstallEnabled = v)) },
+                                    Triple("Agent Creation", ownerToggles.agentCreationEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(agentCreationEnabled = v)) },
+                                    Triple("Automatic Maintenance", ownerToggles.autoMaintenanceEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(autoMaintenanceEnabled = v)) },
+                                    Triple("Cloud Sync (Firebase)", ownerToggles.cloudSyncEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(cloudSyncEnabled = v)) },
+                                    Triple("Local Long-Term Memory", memoryEnabled) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(localMemoryEnabled = v)) },
+                                    Triple("Require Update Approval", ownerToggles.requireApprovalForUpdates) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(requireApprovalForUpdates = v)) },
+                                    Triple("Require Paid API Approval", ownerToggles.requireApprovalForPaidApis) { v: Boolean -> viewModel.updateOwnerToggles(ownerToggles.copy(requireApprovalForPaidApis = v)) },
                                 )
-                                consentScopes.forEach { (scopeKey, label) ->
-                                    var enabled by remember(scopeKey) { mutableStateOf(viewModel.hasUserConsent(scopeKey)) }
+                                switchItems.forEach { (label, checked, onChange) ->
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                        Switch(checked = enabled, onCheckedChange = {
-                                            enabled = it
-                                            viewModel.setUserConsent(scopeKey, it)
-                                        })
+                                        Switch(checked = checked, onCheckedChange = onChange)
                                     }
                                 }
+                                Text(
+                                    "Cost & Limits: Est. $${"%.2f".format(costBudget.estimatedMonthlySpendUsd)} / Budget $${"%.2f".format(costBudget.monthlyBudgetUsd)} (Alert ${costBudget.alertThresholdPct}%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (costBudget.alerts.isEmpty()) EmeraldOk else AmberWarn,
+                                )
                                 Text("Live Real-Money Trading: HARD LOCKED OFF • OTPs/PINs/Passwords: NEVER read, stored, or treated as permission.", style = MaterialTheme.typography.labelSmall, color = RoseDanger)
-                                Button(onClick = onOpenFutureCenter, modifier = Modifier.fillMaxWidth().testTag("owner_open_upgrade_center")) {
-                                    Text("Open All Modules & Future Upgrade Center (9 Statuses)")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (!ownerToggles.emergencyStopActive) {
+                                        OutlinedButton(
+                                            onClick = viewModel::triggerEmergencyStop,
+                                            modifier = Modifier.testTag("owner_emergency_stop"),
+                                        ) { Text("EMERGENCY STOP", color = RoseDanger, fontWeight = FontWeight.Bold) }
+                                    } else {
+                                        Button(
+                                            onClick = viewModel::clearEmergencyStop,
+                                            modifier = Modifier.testTag("owner_clear_emergency_stop"),
+                                        ) { Text("Clear Emergency Stop") }
+                                    }
+                                    val latestPoint = restorePoints.firstOrNull()
+                                    if (latestPoint != null) {
+                                        OutlinedButton(onClick = { viewModel.restoreVersionPoint(latestPoint.id) }) {
+                                            Text("Restore Stable (${latestPoint.version})")
+                                        }
+                                    }
+                                }
+                                Button(onClick = onOpenOperator, modifier = Modifier.fillMaxWidth().testTag("owner_open_universal_operator")) {
+                                    Text("Open Universal AI Operator (25 Agents & Screen Guard)")
+                                }
+                                OutlinedButton(onClick = onOpenEcosystemCenter, modifier = Modifier.fillMaxWidth().testTag("owner_open_ecosystem_center")) {
+                                    Text("Open Self-Upgrade, API Market, Plugins & Code Lab")
+                                }
+                                OutlinedButton(onClick = onOpenFutureCenter, modifier = Modifier.fillMaxWidth().testTag("owner_open_upgrade_center")) {
+                                    Text("Open All Modules & Future Registry (9 Statuses)")
                                 }
                             }
                         }

@@ -16,21 +16,163 @@ interface DhannoPlugin {
     suspend fun execute(action: String, payload: Map<String, String>): BrainResult<String>
 }
 
+/**
+ * Runtime lifecycle metadata for plugins (health, permissions, version history & rollback).
+ */
+data class PluginLifecycleMeta(
+    val pluginId: String,
+    val sourceTrust: String = "OFFICIAL_BUILTIN",
+    val permissionScopes: List<String> = listOf("READ_ONLY"),
+    val compatibilityOk: Boolean = true,
+    val sandboxed: Boolean = true,
+    val healthStatus: String = "READY",
+    val failureCount: Int = 0,
+    val versionHistory: List<String> = emptyList(),
+    val previousVersion: String? = null,
+    val isCustom: Boolean = false,
+)
+
 class PluginRegistry {
     private val plugins = linkedMapOf<String, DhannoPlugin>()
+    private val metaMap = linkedMapOf<String, PluginLifecycleMeta>()
     private val _descriptors = MutableStateFlow<List<PluginDescriptor>>(emptyList())
     val descriptors: StateFlow<List<PluginDescriptor>> = _descriptors.asStateFlow()
 
-    fun register(plugin: DhannoPlugin): BrainResult<PluginDescriptor> {
+    private val _lifecycleMeta = MutableStateFlow<Map<String, PluginLifecycleMeta>>(emptyMap())
+    val lifecycleMeta: StateFlow<Map<String, PluginLifecycleMeta>> = _lifecycleMeta.asStateFlow()
+
+    fun register(plugin: DhannoPlugin, isCustom: Boolean = false, sourceTrust: String = "OFFICIAL_BUILTIN"): BrainResult<PluginDescriptor> {
         plugins[plugin.descriptor.id] = plugin
+        metaMap[plugin.descriptor.id] = PluginLifecycleMeta(
+            pluginId = plugin.descriptor.id,
+            sourceTrust = sourceTrust,
+            permissionScopes = derivePermissions(plugin.descriptor.category),
+            compatibilityOk = true,
+            sandboxed = true,
+            healthStatus = if (plugin.descriptor.id == "plugin.trading.broker_bridge") "SAFETY_LOCKED" else if (plugin.descriptor.configured) "HEALTHY" else "NEEDS_CONFIG",
+            versionHistory = listOf(plugin.descriptor.version),
+            isCustom = isCustom,
+        )
         publish()
         return BrainResult.Success(plugin.descriptor)
+    }
+
+    fun installApprovedPlugin(
+        name: String,
+        category: PluginCategory,
+        version: String,
+        sourceTrust: String,
+        description: String,
+        ownerApproved: Boolean,
+    ): BrainResult<PluginDescriptor> {
+        if (!ownerApproved) {
+            return BrainResult.Failure(
+                BrainErrorCode.APPROVAL_REQUIRED,
+                "Unknown or new plugins require security review and explicit owner approval.",
+            )
+        }
+        if (sourceTrust.equals("UNKNOWN", ignoreCase = true) || sourceTrust.isBlank()) {
+            return BrainResult.Failure(
+                BrainErrorCode.FORBIDDEN,
+                "Unverified plugin source blocked by security policy.",
+            )
+        }
+        val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24)
+        val id = "plugin.custom.$slug"
+        val descriptor = PluginDescriptor(
+            id = id,
+            name = name.trim(),
+            version = version.trim().ifBlank { "1.0.0" },
+            category = category,
+            enabled = false,
+            configured = false,
+            description = description.trim().ifBlank { "Owner-approved sandboxed extension." },
+            requiredConfigKeys = listOf("Owner Activation"),
+        )
+        return register(DescriptorOnlyPlugin(descriptor), isCustom = true, sourceTrust = sourceTrust)
+    }
+
+    fun updatePluginWithRollback(pluginId: String, newVersion: String, simulateFailure: Boolean = false): BrainResult<PluginDescriptor> {
+        val current = plugins[pluginId]
+            ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Plugin $pluginId not found.")
+        val meta = metaMap[pluginId] ?: PluginLifecycleMeta(pluginId)
+        val prevVersion = current.descriptor.version
+        if (simulateFailure) {
+            metaMap[pluginId] = meta.copy(
+                healthStatus = "ROLLED_BACK",
+                failureCount = meta.failureCount + 1,
+                previousVersion = prevVersion,
+            )
+            publish()
+            return BrainResult.Failure(
+                BrainErrorCode.EXECUTION_FAILED,
+                "Update to v$newVersion failed compatibility check; automatically rolled back to v$prevVersion.",
+            )
+        }
+        val upgradedDesc = current.descriptor.copy(version = newVersion)
+        plugins[pluginId] = object : DhannoPlugin {
+            override val descriptor: PluginDescriptor = upgradedDesc
+            override suspend fun execute(action: String, payload: Map<String, String>): BrainResult<String> =
+                current.execute(action, payload)
+        }
+        metaMap[pluginId] = meta.copy(
+            previousVersion = prevVersion,
+            versionHistory = (meta.versionHistory + newVersion).distinct(),
+            healthStatus = "HEALTHY",
+        )
+        publish()
+        return BrainResult.Success(upgradedDesc)
+    }
+
+    fun rollbackPlugin(pluginId: String): BrainResult<PluginDescriptor> {
+        val current = plugins[pluginId]
+            ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Plugin $pluginId not found.")
+        val meta = metaMap[pluginId]
+        val target = meta?.previousVersion
+            ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "No previous version snapshot stored for $pluginId.")
+        val rolledDesc = current.descriptor.copy(version = target)
+        plugins[pluginId] = object : DhannoPlugin {
+            override val descriptor: PluginDescriptor = rolledDesc
+            override suspend fun execute(action: String, payload: Map<String, String>): BrainResult<String> =
+                current.execute(action, payload)
+        }
+        metaMap[pluginId] = meta.copy(healthStatus = "ROLLED_BACK", previousVersion = null)
+        publish()
+        return BrainResult.Success(rolledDesc)
+    }
+
+    fun runHealthCheck(pluginId: String): BrainResult<PluginLifecycleMeta> {
+        val current = plugins[pluginId]
+            ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Plugin $pluginId not found.")
+        val meta = metaMap[pluginId] ?: PluginLifecycleMeta(pluginId)
+        val status = when {
+            pluginId == "plugin.trading.broker_bridge" -> "SAFETY_LOCKED"
+            !current.descriptor.configured -> "NEEDS_CONFIG"
+            else -> "HEALTHY"
+        }
+        val updated = meta.copy(healthStatus = status, compatibilityOk = true)
+        metaMap[pluginId] = updated
+        publish()
+        return BrainResult.Success(updated)
+    }
+
+    fun uninstallCustomPlugin(pluginId: String): BrainResult<Unit> {
+        val meta = metaMap[pluginId]
+            ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Plugin $pluginId not found.")
+        if (!meta.isCustom) {
+            return BrainResult.Failure(BrainErrorCode.FORBIDDEN, "Built-in plugin descriptors cannot be uninstalled; disable them instead.")
+        }
+        plugins.remove(pluginId)
+        metaMap.remove(pluginId)
+        publish()
+        return BrainResult.Success(Unit)
     }
 
     fun unregister(pluginId: String): BrainResult<Unit> {
         if (plugins.remove(pluginId) == null) {
             return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Plugin $pluginId not found.")
         }
+        metaMap.remove(pluginId)
         publish()
         return BrainResult.Success(Unit)
     }
@@ -75,8 +217,19 @@ class PluginRegistry {
         return plugin.execute(action, payload)
     }
 
+    private fun derivePermissions(category: PluginCategory): List<String> = when (category) {
+        PluginCategory.AI_MODEL -> listOf("NETWORK_READ", "APP_CHECK")
+        PluginCategory.EXTERNAL_API -> listOf("NETWORK_READ")
+        PluginCategory.MEMORY_PROVIDER -> listOf("LOCAL_READ", "CLOUD_SYNC_OPT_IN")
+        PluginCategory.ANDROID_CAPABILITY -> listOf("ANDROID_PERMISSION_GATED")
+        PluginCategory.BUSINESS_INTEGRATION -> listOf("FINANCIAL_LOCKED")
+        PluginCategory.CREATIVE_TOOL -> listOf("MEDIA_STORAGE_SCOPED")
+        PluginCategory.AGENT -> listOf("SANDBOXED_EXEC")
+    }
+
     private fun publish() {
         _descriptors.value = plugins.values.map { it.descriptor }
+        _lifecycleMeta.value = metaMap.toMap()
     }
 }
 

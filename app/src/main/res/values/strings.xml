@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">DHANNO AI</string>
+    <string name="accessibility_service_description">DHANNO AI Screen Understanding (opt-in only). Reads permitted app text when explicitly enabled by Ajay Sisodiya. Automatically skips banking, UPI, OTP, and password screens. Stop anytime in Screen Guard or Android Settings.</string>
+    <string name="media_projection_channel_name">DHANNO Screen Sharing Indicator</string>
+    <string name="media_projection_notification_title">DHANNO AI Screen Sharing Active</string>
+    <string name="media_projection_notification_text">Visible screen sharing is active at your request. Tap Stop to end immediately.</string>
+    <string name="action_stop_sharing">Stop Sharing</string>
 </resources>

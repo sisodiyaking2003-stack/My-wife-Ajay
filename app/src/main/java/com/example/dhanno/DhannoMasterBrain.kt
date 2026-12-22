@@ -56,8 +56,28 @@ import com.example.dhanno.memory.DhannoDatabase
 import com.example.dhanno.memory.MemoryEngine
 import com.example.dhanno.plugins.PluginRegistry
 import com.example.dhanno.plugins.createDefaultExtensionPlugins
+import com.example.dhanno.ecosystem.AgentBuilderEngine
+import com.example.dhanno.ecosystem.ApiMarketplaceEngine
+import com.example.dhanno.ecosystem.EcosystemPersistence
+import com.example.dhanno.ecosystem.MaintenanceRepairEngine
+import com.example.dhanno.ecosystem.OwnerEcosystemToggles
+import com.example.dhanno.ecosystem.SelfUpgradeEngine
+import com.example.dhanno.ecosystem.VersionRestorePoint
+import com.example.dhanno.operator.CompanionController
+import com.example.dhanno.operator.ModelRouterEngine
+import com.example.dhanno.operator.PersistentCheckpointStore
+import com.example.dhanno.operator.ScreenUnderstandingEngine
+import com.example.dhanno.operator.SoftwareFactoryEngine
+import com.example.dhanno.operator.UniversalOperatorEngine
+import com.example.dhanno.integrations.LiveWebResearchClient
+import com.example.dhanno.integrations.OAuthIntegrationManager
+import com.example.dhanno.services.DhannoAccessibilityService
+import com.example.dhanno.services.DhannoMediaProjectionService
 import com.example.dhanno.selfimprovement.SelfImprovementEngine
 import com.example.dhanno.tools.ToolRegistry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class ProcessedMessageResponse(
     val replyText: String,
@@ -77,7 +97,7 @@ data class ProcessedMessageResponse(
  */
 class DhannoMasterBrain(
     database: DhannoDatabase,
-    appContext: Context? = null,
+    private val appContext: Context? = null,
     val aiRepository: AiRepository = PlaceholderAiRepository(),
     val cloudSyncAdapter: CloudSyncAdapter = UnconfiguredFirebaseCloudSyncAdapter(),
     val featureCloudStore: FutureFeatureCloudStore = LocalOnlyFutureFeatureCloudStore(),
@@ -108,6 +128,22 @@ class DhannoMasterBrain(
     val mapsAdapter = com.example.dhanno.integrations.MapsIntegrationAdapter()
     val imageApiAdapter = com.example.dhanno.integrations.ImageApiIntegrationAdapter()
     val videoApiAdapter = com.example.dhanno.integrations.VideoApiIntegrationAdapter()
+    val ecosystemPersistence = EcosystemPersistence(appContext)
+    val selfUpgradeEngine = SelfUpgradeEngine(ecosystemPersistence, securityEngine)
+    val apiMarketplaceEngine = ApiMarketplaceEngine(ecosystemPersistence, securityEngine)
+    val agentBuilderEngine = AgentBuilderEngine(ecosystemPersistence, securityEngine)
+    val maintenanceRepairEngine = MaintenanceRepairEngine(database, memoryEngine, pluginRegistry, ecosystemPersistence)
+    val checkpointStore = PersistentCheckpointStore(appContext)
+    val universalOperatorEngine = UniversalOperatorEngine(securityEngine, checkpointStore)
+    val screenUnderstandingEngine = ScreenUnderstandingEngine()
+    val oauthManager = OAuthIntegrationManager()
+    val liveResearchClient = LiveWebResearchClient()
+    val companionController = CompanionController()
+    val modelRouterEngine = ModelRouterEngine()
+    val softwareFactoryEngine = SoftwareFactoryEngine()
+
+    private val _ownerToggles = MutableStateFlow(ecosystemPersistence.loadToggles())
+    val ownerToggles: StateFlow<OwnerEcosystemToggles> = _ownerToggles.asStateFlow()
 
     val orchestrator = AgentOrchestrator(
         intelligenceEngine = intelligenceEngine,
@@ -132,7 +168,77 @@ class DhannoMasterBrain(
     init {
         registerDefaultTools()
         createDefaultExtensionPlugins().forEach { pluginRegistry.register(it) }
+        val loadedToggles = _ownerToggles.value
+        memoryEngine.setMemoryEnabled(loadedToggles.localMemoryEnabled)
+        if (!loadedToggles.autonomousModeEnabled) {
+            orchestrator.setOperatingMode(com.example.dhanno.core.AutonomousMode.ASSISTANT)
+        }
+        selfUpgradeEngine.captureRestorePoint(
+            version = DhannoConfig.BRAIN_VERSION,
+            label = "Stable startup baseline",
+            toggles = loadedToggles,
+            budgetUsd = apiMarketplaceEngine.budget.value.monthlyBudgetUsd,
+            customAgentCount = agentBuilderEngine.customAgents.value.size,
+            customApiCount = apiMarketplaceEngine.providers.value.count { it.isCustom },
+        )
+        if (appContext != null) {
+            DhannoAccessibilityService.activeEngine = screenUnderstandingEngine
+        }
         BrainLogger.log(LogLevel.INFO, "MasterBrain", "DHANNO AI v${DhannoConfig.BRAIN_VERSION} initialized (AI=${aiRepository.status.label})")
+    }
+
+    fun updateOwnerToggles(updated: OwnerEcosystemToggles) {
+        _ownerToggles.value = updated
+        ecosystemPersistence.saveToggles(updated)
+        memoryEngine.setMemoryEnabled(updated.localMemoryEnabled)
+        if (!updated.autonomousModeEnabled || updated.emergencyStopActive) {
+            orchestrator.setOperatingMode(com.example.dhanno.core.AutonomousMode.ASSISTANT)
+        }
+    }
+
+    suspend fun triggerEmergencyStop() {
+        selfUpgradeEngine.pauseAllActiveTasks()
+        voiceEngine.interruptSpeaking()
+        screenUnderstandingEngine.stopScreenAccess()
+        appContext?.let { DhannoMediaProjectionService.stopIndicator(it) }
+        companionController.emergencyStop()
+        val stopped = _ownerToggles.value.copy(
+            autonomousModeEnabled = false,
+            selfUpgradeEnabled = false,
+            pluginInstallEnabled = false,
+            agentCreationEnabled = false,
+            autoMaintenanceEnabled = false,
+            emergencyStopActive = true,
+        )
+        updateOwnerToggles(stopped)
+        securityEngine.logAudit(DhannoConfig.OWNER_NAME, UserRole.OWNER, "EMERGENCY_STOP", "master_brain", "ACTIVATED")
+    }
+
+    fun clearEmergencyStop() {
+        updateOwnerToggles(_ownerToggles.value.copy(emergencyStopActive = false))
+    }
+
+    fun saveVersionRestorePoint(label: String): VersionRestorePoint =
+        selfUpgradeEngine.captureRestorePoint(
+            version = DhannoConfig.BRAIN_VERSION,
+            label = label,
+            toggles = _ownerToggles.value,
+            budgetUsd = apiMarketplaceEngine.budget.value.monthlyBudgetUsd,
+            customAgentCount = agentBuilderEngine.customAgents.value.size,
+            customApiCount = apiMarketplaceEngine.providers.value.count { it.isCustom },
+        )
+
+    fun restoreVersionPoint(pointId: String): BrainResult<VersionRestorePoint> {
+        val target = selfUpgradeEngine.restorePoints.value.firstOrNull { it.id == pointId }
+            ?: return BrainResult.Failure(BrainErrorCode.NOT_FOUND, "Restore point not found.")
+        updateOwnerToggles(target.togglesSnapshot)
+        selfUpgradeEngine.setSchedule(target.schedule)
+        apiMarketplaceEngine.updateBudgetSettings(
+            monthlyBudgetUsd = target.budgetUsd,
+            alertThresholdPct = apiMarketplaceEngine.budget.value.alertThresholdPct,
+            preferFree = apiMarketplaceEngine.budget.value.preferFreeAlternatives,
+        )
+        return BrainResult.Success(target)
     }
 
     /**
