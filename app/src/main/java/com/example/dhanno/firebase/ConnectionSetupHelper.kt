@@ -95,7 +95,7 @@ object ConnectionSetupHelper {
         }.getOrNull()
         val projectId = firebaseApp?.options?.projectId.orEmpty().ifBlank { "Not configured" }
         val dbId = runCatching { context.getString(R.string.firestore_database_id) }.getOrDefault("")
-        val hasWebClient = runCatching { context.getString(R.string.default_web_client_id).isNotBlank() }.getOrDefault(false)
+        val hasWebClient = configuredGoogleWebClientId(context) != null
         val hasRecaptcha = runCatching {
             val id = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
             id != 0 && context.getString(id).isNotBlank()
