@@ -347,7 +347,7 @@ abstract class DhannoDatabase : RoomDatabase() {
 
         val MIGRATION_2_3: Migration = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("PRAGMA secure_delete = ON")
+                db.query("PRAGMA secure_delete = ON").close()
                 db.execSQL(
                     """
                     DELETE FROM pending_sync_queue

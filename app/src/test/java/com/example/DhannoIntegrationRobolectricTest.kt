@@ -203,6 +203,10 @@ class DhannoIntegrationRobolectricTest {
 
         DhannoDatabase.MIGRATION_2_3.migrate(db.openHelper.writableDatabase)
 
+        val secureDeleteEnabled = db.openHelper.writableDatabase.query("PRAGMA secure_delete").use {
+            it.moveToFirst() && it.getInt(0) == 1
+        }
+        assertTrue(secureDeleteEnabled)
         assertFalse(db.memoryDao().getAll().any { it.isPrivate || it.content == "Legacy private content" })
         assertTrue(db.memoryDao().getAll().any { it.id == "public-memory" })
         val pending = db.syncQueueDao().getPending()
