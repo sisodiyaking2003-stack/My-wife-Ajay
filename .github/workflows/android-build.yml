@@ -42,17 +42,19 @@ jobs:
             -keysize 2048 \
             -validity 10000
 
-      - name: Run unit tests and build debug APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Build debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
 
       - name: Upload debug APK
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: dhanno-ai-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --stacktrace
 
       - name: Upload unit test report
         if: always()
