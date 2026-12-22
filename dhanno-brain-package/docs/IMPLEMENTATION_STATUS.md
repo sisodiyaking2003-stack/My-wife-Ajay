@@ -18,7 +18,7 @@
 
 ## Build and artifact workflow
 
-`.github/workflows/android-build.yml` installs JDK and Android SDK platform 37, runs Android unit tests and debug assembly, builds/tests the backend, then uploads the debug APK and a clean source archive as a 14-day GitHub Actions artifact. An artifact download link exists only after a successful workflow run.
+`.github/workflows/android-build.yml` installs JDK and Android SDK platform 36, runs Android unit tests and debug assembly, builds/tests the backend, then uploads the debug APK and a clean source archive as a 14-day GitHub Actions artifact. An artifact download link exists only after a successful workflow run.
 
 The Android build could not be verified in the current environment because DNS/network access to Google Maven is unavailable and no Android SDK is installed. Do not treat the workflow or local source archive as a built APK.
 

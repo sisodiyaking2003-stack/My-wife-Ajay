@@ -24,7 +24,7 @@ jobs:
           sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           test -x "$sdkmanager"
           python3 -c 'print("y\n" * 100)' | "$sdkmanager" --licenses >/dev/null
-          "$sdkmanager" "platforms;android-37" "platform-tools"
+          "$sdkmanager" "platforms;android-36" "platform-tools"
 
       - name: Build and test Android app
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
