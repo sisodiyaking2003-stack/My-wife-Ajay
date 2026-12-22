@@ -293,14 +293,17 @@ class DhannoIntegrationRobolectricTest {
     }
 
     @Test
-    fun `all 12 agents collaborate through shared blackboard with inter-agent handoffs`() = runTest {
+    fun `12-agent plan reports external blockers instead of claiming unconfigured agents completed`() = runTest {
         val res = brain.orchestrator.runFull12AgentCollaboration("Full weekly business, trading, research, security, and creative review")
         assertTrue(res is BrainResult.Success)
         val plan = (res as BrainResult.Success).data
+        assertEquals(12, brain.orchestrator.getRegisteredRoles().size)
         assertEquals(12, plan.steps.size)
-        assertTrue(plan.steps.all { it.status == TaskStatus.COMPLETED })
+        assertTrue(plan.steps.any { it.status == TaskStatus.COMPLETED })
+        assertTrue(plan.steps.any { it.status == TaskStatus.FAILED })
+        assertEquals(TaskStatus.PAUSED, plan.status)
         assertTrue(brain.orchestrator.blackboard.getTranscript().isNotEmpty())
-        assertTrue(plan.verificationNote?.contains("inter-agent handoffs") == true)
+        assertTrue(plan.verificationNote?.contains("Plan paused") == true)
     }
 
     @Test
