@@ -1,5 +1,16 @@
 package com.example.dhanno.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,6 +37,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
@@ -133,6 +146,88 @@ fun BrainChatTab(
     avatarStyle: AvatarStyle = AvatarStyle.CYAN_HOLO,
 ) {
     var input by remember { mutableStateOf("") }
+    var isListening by remember { mutableStateOf(false) }
+    var speechStatus by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val speechAvailable = remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+
+    DisposableEffect(context, speechAvailable) {
+        if (speechAvailable) {
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            speechRecognizer = recognizer
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    isListening = true
+                    speechStatus = "सुन रही हूँ… हिंदी में बोलें।"
+                }
+                override fun onBeginningOfSpeech() { isListening = true }
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() { isListening = false; speechStatus = "आवाज़ समझ रही हूँ…" }
+                override fun onError(error: Int) {
+                    isListening = false
+                    speechStatus = when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "माइक्रोफोन अनुमति नहीं मिली।"
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "आवाज़ समझ नहीं आई। फिर कोशिश करें।"
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "वॉइस सेवा व्यस्त है। थोड़ी देर बाद कोशिश करें।"
+                        else -> "वॉइस पहचान में समस्या हुई (कोड $error)। टेक्स्ट से भी लिख सकते हैं।"
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    isListening = false
+                    val recognized = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+                    if (recognized.isNotBlank()) {
+                        input = recognized
+                        speechStatus = "पहचाना गया। भेजने से पहले टेक्स्ट जाँच लें।"
+                    } else {
+                        speechStatus = "कोई शब्द नहीं मिला। फिर कोशिश करें।"
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+        } else {
+            speechStatus = "इस डिवाइस पर Speech Recognition सेवा उपलब्ध नहीं है।"
+        }
+        onDispose {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            isListening = false
+        }
+    }
+
+    fun startHindiRecognition() {
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            speechStatus = "Speech Recognition सेवा उपलब्ध नहीं है।"
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        runCatching { recognizer.startListening(intent) }
+            .onFailure {
+                isListening = false
+                speechStatus = "माइक शुरू नहीं हो पाया: ${it.localizedMessage ?: "अज्ञात त्रुटि"}"
+            }
+    }
+
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) startHindiRecognition()
+        else speechStatus = "माइक्रोफोन अनुमति अस्वीकार हुई। आप टेक्स्ट टाइप कर सकते हैं।"
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Spacer(Modifier.height(6.dp))
         PlaceholderNoticeBanner(statusBanner)
@@ -235,9 +330,31 @@ fun BrainChatTab(
             )
             IconButton(
                 onClick = {
+                    if (isListening) {
+                        speechRecognizer?.cancel()
+                        isListening = false
+                        speechStatus = "वॉइस इनपुट रोक दिया गया।"
+                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startHindiRecognition()
+                    } else {
+                        microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                enabled = !isProcessing && speechAvailable,
+                modifier = Modifier.testTag("chat_voice_input_button"),
+            ) {
+                Icon(
+                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                    contentDescription = if (isListening) "Stop Hindi voice input" else "Start Hindi voice input",
+                    tint = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(
+                onClick = {
                     if (input.isNotBlank()) {
                         onSend(input)
                         input = ""
+                        speechStatus = ""
                     }
                 },
                 enabled = !isProcessing,
@@ -245,6 +362,14 @@ fun BrainChatTab(
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = MaterialTheme.colorScheme.primary)
             }
+        }
+        if (speechStatus.isNotBlank()) {
+            Text(
+                text = speechStatus,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp),
+            )
         }
     }
 }
