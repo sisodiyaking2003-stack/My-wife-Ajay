@@ -80,7 +80,7 @@ class DhannoAccessibilityService : AccessibilityService() {
         private val SENSITIVE_PACKAGE_TOKENS = listOf(
             "bank", "upi", "paytm", "phonepe", "gpay", "google.android.apps.wallet",
             "authenticator", "password", "wallet", "bhim", "sbi", "hdfc", "icici",
-            "axis", "kotak", "pnb", "canara", "bob", "idfc", " cred",
+            "axis", "kotak", "pnb", "canara", "bob", "idfc", "credit",
         )
 
         @Volatile var activeEngine: ScreenUnderstandingEngine? = null
