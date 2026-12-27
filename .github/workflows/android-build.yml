@@ -32,14 +32,14 @@ jobs:
 
       - name: Generate temporary debug signing key
         run: |
-          keytool -genkeypair \\
-            -keystore debug.keystore \\
-            -storepass android \\
-            -alias androiddebugkey \\
-            -keypass android \\
-            -dname "CN=Android Debug,O=Android,C=US" \\
-            -keyalg RSA \\
-            -keysize 2048 \\
+          keytool -genkeypair \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA \
+            -keysize 2048 \
             -validity 10000
 
       - name: Build debug APK
