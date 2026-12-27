@@ -16,8 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Live opt-in AccessibilityService for DHANNO Screen Understanding.
  * - Read-only (canPerformGestures = false).
- * - Immediately exits when global Screen Understanding toggle is OFF.
- * - Automatically skips sensitive banking, UPI, OTP, password & authenticator windows.
+ * - Global OFF by default and per-app allowlist checked BEFORE reading window content.
+ * - Sensitive app packages are rejected before reading window content.
+ * - Password fields are never read.
  * - Never records, logs, or transmits credentials.
  */
 class DhannoAccessibilityService : AccessibilityService() {
@@ -29,9 +30,18 @@ class DhannoAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val engine = activeEngine ?: return
-        if (!engine.config.value.globalEnabled) return
+        val cfg = engine.config.value
+        if (!cfg.globalEnabled) return
+
         val pkg = event?.packageName?.toString() ?: return
         if (pkg == applicationContext.packageName) return
+
+        // Fail closed: do not even obtain the active window until the app is explicitly allowed.
+        if (pkg !in cfg.allowedPackages) return
+
+        // Reject known sensitive app categories before reading any view text.
+        val pkgLower = pkg.lowercase()
+        if (SENSITIVE_PACKAGE_TOKENS.any { pkgLower.contains(it) }) return
 
         val root = rootInActiveWindow ?: return
         val collected = StringBuilder()
@@ -54,7 +64,7 @@ class DhannoAccessibilityService : AccessibilityService() {
 
     private fun extractSafeText(node: AccessibilityNodeInfo?, out: StringBuilder, maxDepth: Int, depth: Int) {
         if (node == null || depth > maxDepth || out.length >= 1800) return
-        if (node.isPassword) return // NEVER read password input fields!
+        if (node.isPassword) return
         node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
             out.appendLine(it.take(120))
         }
@@ -67,6 +77,12 @@ class DhannoAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private val SENSITIVE_PACKAGE_TOKENS = listOf(
+            "bank", "upi", "paytm", "phonepe", "gpay", "google.android.apps.wallet",
+            "authenticator", "password", "wallet", "bhim", "sbi", "hdfc", "icici",
+            "axis", "kotak", "pnb", "canara", "bob", "idfc", "credit",
+        )
+
         @Volatile var activeEngine: ScreenUnderstandingEngine? = null
 
         private val _isConnected = MutableStateFlow(false)
