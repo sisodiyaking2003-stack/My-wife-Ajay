@@ -148,3 +148,21 @@ Safety invariants:
 The repository contains Android app sources under `app/src/main`, unit tests under `app/src/test`, instrumentation tests under `app/src/androidTest`, Firebase configuration/rules, and the optional backend package. Review actual code and deployment state before describing a component as production-ready; a source module or UI label alone does not prove that a remote service is deployed or configured.
 
 See [SECURITY.md](SECURITY.md), [GITHUB_RELEASE_GUIDE.md](GITHUB_RELEASE_GUIDE.md), and `dhanno-brain-package/docs/` for additional operational guidance.
+
+
+## 10. Physical-device validation checklist (Android 13 / vivo V2055)
+
+The CI runner builds and tests the project but does not certify microphone behavior on a physical vivo handset. Before treating voice input as device-validated, install the APK on the target phone and record the Android build number and Speech Services provider/version.
+
+1. Install the debug APK and confirm the existing app updates without changing its application ID.
+2. Open DHANNO AI and tap the microphone. Confirm Android displays the runtime microphone permission prompt.
+3. Deny permission once: chat text entry and send must continue to work, and no recording should start.
+4. Grant permission and tap the microphone again. Confirm the Hindi recognizer starts only after the tap.
+5. Speak Hindi and verify the recognized words appear in the editable input field. Confirm nothing is sent automatically.
+6. Tap Stop while listening. Confirm recognition is cancelled and no message is sent.
+7. Test with the speech recognition provider disabled/unavailable or Hindi language data missing. Confirm a readable status message appears and typed chat remains usable.
+8. Background the app or navigate away during recognition. Confirm the recognizer is cancelled/destroyed and the microphone indicator stops.
+9. Repeat after reboot and after revoking microphone permission in Android Settings.
+10. On Android 13 (API 33), confirm permission behavior and speech-provider availability. On vivo V2055, also check Settings → Apps → DHANNO AI → Permissions and the device's battery/background restrictions; do not disable OS protections or grant unrelated permissions to make voice input work.
+
+Record the outcomes separately for: permission denied, permission granted, Hindi speech recognized, cancellation, unavailable recognizer, app background/lifecycle cleanup, and text-only fallback. This checklist is a manual acceptance test, not a claim that the handset has already been tested.
