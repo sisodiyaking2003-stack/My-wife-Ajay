@@ -77,6 +77,7 @@ import com.example.dhanno.ui.UniversalOperatorScreen
 import com.example.dhanno.viewmodel.BrainViewModel
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -90,7 +91,16 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         val database = DhannoDatabase.getInstance(applicationContext)
-        val firestore = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+        // Firebase configuration is optional for the local/offline app. A CI debug APK may
+        // intentionally be built without google-services.json; never crash before showing UI.
+        val firebaseReady = FirebaseApp.getApps(this).isNotEmpty()
+        val firestore = if (firebaseReady) {
+            runCatching {
+                FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+            }.getOrNull()
+        } else {
+            null
+        }
 
         setContent {
             MyApplicationTheme {
@@ -106,9 +116,34 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DhannoAuthGateHost(
     database: DhannoDatabase,
-    firestore: FirebaseFirestore,
+    firestore: FirebaseFirestore?,
 ) {
     val context = LocalContext.current
+    // If Firebase is not configured, open a fully local session instead of crashing
+    // while trying to access FirebaseAuth/Firestore during Activity startup.
+    if (firestore == null || FirebaseApp.getApps(context).isEmpty()) {
+        val localBrain = remember {
+            DhannoMasterBrain(
+                database = database,
+                appContext = context.applicationContext,
+                aiRepository = PlaceholderAiRepository(),
+                cloudSyncAdapter = UnconfiguredFirebaseCloudSyncAdapter(),
+                featureCloudStore = LocalOnlyFutureFeatureCloudStore(),
+            )
+        }
+        val localVm: BrainViewModel = viewModel(
+            key = "local_offline_mode_no_firebase",
+            factory = viewModelFactory {
+                initializer { BrainViewModel(localBrain) }
+            },
+        )
+        DhannoBrainConsoleHost(
+            viewModel = localVm,
+            isSignedIn = false,
+            userDisplayName = "Local Mode",
+        )
+        return
+    }
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
