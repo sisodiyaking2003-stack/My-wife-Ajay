@@ -131,10 +131,6 @@ class OAuthIntegrationManager {
         }
     }
 
-    private fun encodeBase64Url(bytes: ByteArray): String = runCatching {
+    private fun encodeBase64Url(bytes: ByteArray): String =
         Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-    }.getOrElse {
-        // Pure JVM fallback if android.util.Base64 isn't mocked
-        java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    }
 }
