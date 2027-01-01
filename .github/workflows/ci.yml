@@ -83,7 +83,13 @@ jobs:
           java-version: "17"
           cache: gradle
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
-      - run: sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+      - run: |
+          sdkmanager_path="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          if [ -z "$sdkmanager_path" ]; then
+            echo "Android SDK command-line tools were not found." >&2
+            exit 1
+          fi
+          "$sdkmanager_path" --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
       - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Generate APK checksum
         run: sha256sum app/build/outputs/apk/debug/app-debug.apk > app-debug.apk.sha256
@@ -115,7 +121,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: dhanno-brain-package/backend/package-lock.json
-      - run: sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+      - run: |
+          sdkmanager_path="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          if [ -z "$sdkmanager_path" ]; then
+            echo "Android SDK command-line tools were not found." >&2
+            exit 1
+          fi
+          "$sdkmanager_path" --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
       - uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063
         with:
           languages: java-kotlin,javascript-typescript
