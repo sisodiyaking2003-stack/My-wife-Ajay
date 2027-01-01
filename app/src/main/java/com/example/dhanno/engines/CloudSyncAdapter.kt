@@ -86,18 +86,37 @@ class BackendRestCloudSyncAdapter(
     override val providerDescription: String = "DHANNO Backend REST Sync (/dhanno/v1/memory/sync)"
 
     override suspend fun pushBatch(items: List<PendingSyncEntity>): BrainResult<Int> {
-        val syncItems = items.mapNotNull { entity ->
-            runCatching {
-                val json = org.json.JSONObject(entity.payloadJson)
-                com.example.dhanno.api.MemorySyncItemDto(
-                    id = json.optString("id", entity.entityId),
-                    type = json.optString("type", "LONG_TERM"),
-                    key = json.optString("key", entity.entityId),
-                    content = json.optString("content", ""),
-                    version = json.optInt("version", 1),
-                    updatedAtMs = json.optLong("updatedAtMs", entity.createdAtMs),
+        val syncItems = mutableListOf<com.example.dhanno.api.MemorySyncItemDto>()
+        var privateCount = 0
+        for (entity in items) {
+            if (!entity.entityType.equals("MEMORY", ignoreCase = true)) continue
+            val json = try {
+                org.json.JSONObject(entity.payloadJson)
+            } catch (error: org.json.JSONException) {
+                return BrainResult.Failure(
+                    code = BrainErrorCode.INVALID_INPUT,
+                    message = "A queued memory could not be decoded; it remains in the local queue.",
+                    cause = error,
                 )
-            }.getOrNull()
+            }
+            if (json.optBoolean("isPrivate", false) ||
+                json.optBoolean("privateEntry", false) ||
+                json.optString("content") == "[PRIVATE_EXCLUDED_FROM_CLOUD]"
+            ) {
+                privateCount++
+                continue
+            }
+            syncItems += com.example.dhanno.api.MemorySyncItemDto(
+                id = json.optString("id", entity.entityId),
+                type = json.optString("type", "LONG_TERM"),
+                key = json.optString("key", entity.entityId),
+                content = json.optString("content", ""),
+                version = json.optInt("version", 1),
+                updatedAtMs = json.optLong("updatedAtMs", entity.createdAtMs),
+            )
+        }
+        if (syncItems.isEmpty()) {
+            return BrainResult.Success(privateCount, ServiceStatus.OPERATIONAL)
         }
         val req = com.example.dhanno.api.MemorySyncRequestDto(
             deviceId = deviceId,
@@ -105,7 +124,10 @@ class BackendRestCloudSyncAdapter(
             items = syncItems,
         )
         return when (val res = client.safeSyncMemory(req)) {
-            is BrainResult.Success -> BrainResult.Success(res.data.acceptedCount, ServiceStatus.OPERATIONAL)
+            is BrainResult.Success -> BrainResult.Success(
+                res.data.acceptedCount.coerceIn(0, syncItems.size) + privateCount,
+                ServiceStatus.OPERATIONAL,
+            )
             is BrainResult.Failure -> res
         }
     }

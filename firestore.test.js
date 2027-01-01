@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const { ref, uploadString } = require("firebase/storage");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -13,15 +14,23 @@ const BOB_UID = "other_user_2";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
+const [storageHost, storagePortStr] = (process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:9199").split(":");
+const storagePort = parseInt(storagePortStr, 10);
 
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
+  const storageRules = fs.readFileSync("./storage.rules", "utf8");
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
       rules,
       host: emulatorHost,
       port: emulatorPort,
+    },
+    storage: {
+      rules: storageRules,
+      host: storageHost,
+      port: storagePort,
     },
   });
 });
@@ -50,6 +59,14 @@ test("Unauthenticated users are denied all access", async () => {
       updatedAt: new Date(Date.now() - 1000),
     })
   );
+});
+
+test("Cloud Storage remains deny-all until secure opt-in backup support is implemented", async () => {
+  const unauthStorage = testEnv.unauthenticatedContext().storage();
+  const ownerStorage = testEnv.authenticatedContext(ALICE_UID).storage();
+  const path = `users/${ALICE_UID}/backups/test-${Date.now()}.json`;
+  await assertFails(uploadString(ref(unauthStorage, path), "unauthorized"));
+  await assertFails(uploadString(ref(ownerStorage, path), "not configured"));
 });
 
 test("Owner can create, update, list, and delete non-private memory; private & cross-user denied", async () => {

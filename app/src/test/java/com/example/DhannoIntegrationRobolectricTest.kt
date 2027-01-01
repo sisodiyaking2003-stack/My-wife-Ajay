@@ -7,8 +7,12 @@ import com.example.dhanno.DhannoMasterBrain
 import com.example.dhanno.core.BrainErrorCode
 import com.example.dhanno.core.BrainResult
 import com.example.dhanno.core.MemoryType
+import com.example.dhanno.core.ServiceStatus
 import com.example.dhanno.core.TaskStatus
 import com.example.dhanno.core.UserRole
+import com.example.dhanno.engines.CloudSyncAdapter
+import com.example.dhanno.engines.OfflineEngine
+import com.example.dhanno.engines.UnconfiguredFirebaseCloudSyncAdapter
 import com.example.dhanno.memory.DhannoDatabase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -146,6 +150,35 @@ class DhannoIntegrationRobolectricTest {
         val syncRes = brain.offlineEngine.attemptSyncPendingQueue()
         assertTrue(syncRes is BrainResult.Success)
         assertTrue(brain.offlineEngine.pendingQueue.first().isNotEmpty())
+    }
+
+    @Test
+    fun `partial sync success keeps the full local queue until every item is confirmed`() = runTest {
+        val partialAdapter = object : CloudSyncAdapter by UnconfiguredFirebaseCloudSyncAdapter() {
+            override val status = ServiceStatus.OPERATIONAL
+            override val providerDescription = "Test adapter"
+            override suspend fun pushBatch(items: List<com.example.dhanno.memory.PendingSyncEntity>) =
+                BrainResult.Success(1, ServiceStatus.OPERATIONAL)
+        }
+        val partialEngine = OfflineEngine(brain.memoryEngine, db.syncQueueDao(), partialAdapter, brain.eventBus)
+        partialEngine.enqueueTask("MEMORY", """{"id":"one"}""")
+        partialEngine.enqueueTask("MEMORY", """{"id":"two"}""")
+
+        val partialResult = partialEngine.attemptSyncPendingQueue()
+        assertTrue(partialResult is BrainResult.Success)
+        assertTrue((partialResult as BrainResult.Success).data.contains("remains in Room"))
+        assertEquals(2, partialEngine.pendingQueue.first().size)
+        assertTrue(partialEngine.pendingQueue.first().all { it.status == "PENDING" })
+
+        val completeAdapter = object : CloudSyncAdapter by UnconfiguredFirebaseCloudSyncAdapter() {
+            override val status = ServiceStatus.OPERATIONAL
+            override val providerDescription = "Test adapter"
+            override suspend fun pushBatch(items: List<com.example.dhanno.memory.PendingSyncEntity>) =
+                BrainResult.Success(items.size, ServiceStatus.OPERATIONAL)
+        }
+        val completeEngine = OfflineEngine(brain.memoryEngine, db.syncQueueDao(), completeAdapter, brain.eventBus)
+        completeEngine.attemptSyncPendingQueue()
+        assertTrue(completeEngine.pendingQueue.first().isEmpty())
     }
 
     @Test

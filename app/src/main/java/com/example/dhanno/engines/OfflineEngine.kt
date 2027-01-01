@@ -128,6 +128,13 @@ class OfflineEngine(
         val pushRes = cloudSyncAdapter.pushBatch(pending)
         return when (pushRes) {
             is BrainResult.Success -> {
+                if (pushRes.data != pending.size) {
+                    val processed = pushRes.data.coerceIn(0, pending.size)
+                    return BrainResult.Success(
+                        "$processed/${pending.size} pending items were handled; the complete batch remains in Room until every item is confirmed.",
+                        status = cloudSyncAdapter.status,
+                    )
+                }
                 pending.forEach { syncQueueDao.updateStatus(it.id, "SYNCED", it.retryCount) }
                 eventBus.emit(BrainEvent.SyncStateChanged(pendingCount = 0, online = true))
                 BrainResult.Success("Synced ${pending.size} pending items.")
