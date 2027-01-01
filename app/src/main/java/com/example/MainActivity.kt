@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -77,6 +78,7 @@ import com.example.dhanno.ui.UniversalOperatorScreen
 import com.example.dhanno.viewmodel.BrainViewModel
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -90,17 +92,54 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         val database = DhannoDatabase.getInstance(applicationContext)
-        val firestore = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+        val firestore = try {
+            FirebaseApp.getInstance()
+            FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Firebase is not configured; starting in local Room mode.", error)
+            null
+        } catch (error: Exception) {
+            Log.e(TAG, "Firebase initialization failed; starting in local Room mode.", error)
+            null
+        }
 
         setContent {
             MyApplicationTheme {
-                DhannoAuthGateHost(
-                    database = database,
-                    firestore = firestore,
-                )
+                if (firestore == null) {
+                    DhannoLocalModeHost(database)
+                } else {
+                    DhannoAuthGateHost(database = database, firestore = firestore)
+                }
             }
         }
     }
+}
+
+private const val TAG = "DhannoMainActivity"
+
+@Composable
+private fun DhannoLocalModeHost(database: DhannoDatabase) {
+    val context = LocalContext.current
+    val localBrain = remember {
+        DhannoMasterBrain(
+            database = database,
+            appContext = context.applicationContext,
+            aiRepository = PlaceholderAiRepository(),
+            cloudSyncAdapter = UnconfiguredFirebaseCloudSyncAdapter(),
+            featureCloudStore = LocalOnlyFutureFeatureCloudStore(),
+        )
+    }
+    val viewModel: BrainViewModel = viewModel(
+        key = "local_firebase_unconfigured",
+        factory = viewModelFactory {
+            initializer { BrainViewModel(localBrain) }
+        },
+    )
+    DhannoBrainConsoleHost(
+        viewModel = viewModel,
+        isSignedIn = false,
+        userDisplayName = "Local Mode",
+    )
 }
 
 @Composable
