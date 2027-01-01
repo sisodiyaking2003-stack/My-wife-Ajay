@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
-import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
@@ -49,6 +48,12 @@ object ConnectionSetupHelper {
     fun loadBackendUrl(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_BACKEND_URL, "").orEmpty()
+    }
+
+    internal fun getDefaultWebClientId(context: Context): String? {
+        val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (id == 0) return null
+        return context.getString(id).takeIf(String::isNotBlank)
     }
 
     fun saveBackendUrl(context: Context, url: String): Boolean {
@@ -94,8 +99,11 @@ object ConnectionSetupHelper {
             if (FirebaseApp.getApps(context).isEmpty()) null else FirebaseApp.getInstance()
         }.getOrNull()
         val projectId = firebaseApp?.options?.projectId.orEmpty().ifBlank { "Not configured" }
-        val dbId = runCatching { context.getString(R.string.firestore_database_id) }.getOrDefault("")
-        val hasWebClient = runCatching { context.getString(R.string.default_web_client_id).isNotBlank() }.getOrDefault(false)
+        val dbId = runCatching {
+            val id = context.resources.getIdentifier("firestore_database_id", "string", context.packageName)
+            if (id == 0) "" else context.getString(id)
+        }.getOrDefault("")
+        val hasWebClient = getDefaultWebClientId(context) != null
         val hasRecaptcha = runCatching {
             val id = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
             id != 0 && context.getString(id).isNotBlank()
